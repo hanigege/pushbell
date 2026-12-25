@@ -22,7 +22,7 @@
         android:shortcutLongLabel="@string/pushbell_fallback_long_label">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="@string/pushbell_application_id"
+            android:targetPackage="__PUSHBELL_APPLICATION_ID__"
             android:targetClass="io.element.android.x.fallback.PushbellFallbackActivity" />
     </shortcut>
 </shortcuts>

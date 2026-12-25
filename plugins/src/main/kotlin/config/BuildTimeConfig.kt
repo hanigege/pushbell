@@ -53,6 +53,11 @@ object PushbellProperties {
         }
         val props = java.util.Properties()
         file?.inputStream()?.use { props.load(it) }
+        // Local overrides (e.g. real ntfy password) live in the gitignored
+        // pushbell.properties.local next to pushbell.properties.
+        file?.parentFile?.resolve("pushbell.properties.local")
+            ?.takeIf { it.isFile }
+            ?.inputStream()?.use { props.load(it) }
         props.stringPropertyNames().associateWith { props.getProperty(it).trim() }
     }
 

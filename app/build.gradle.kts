@@ -14,6 +14,7 @@ import com.android.build.gradle.internal.tasks.factory.dependsOn
 import com.google.firebase.appdistribution.gradle.firebaseAppDistribution
 import config.BuildTimeConfig
 import extension.AssetCopyTask
+import extension.GenerateShortcutsTask
 import extension.GitBranchNameValueSource
 import extension.GitRevisionValueSource
 import extension.allEnterpriseImpl
@@ -122,7 +123,6 @@ android {
                 "$oAuthRedirectSchemeBase.debug",
             )
             // Pushbell: launcher shortcut targetPackage must follow applicationId + suffix
-            resValue("string", "pushbell_application_id", "${BuildTimeConfig.APPLICATION_ID}.debug")
             applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -134,7 +134,6 @@ android {
                 "login_redirect_scheme",
                 oAuthRedirectSchemeBase,
             )
-            resValue("string", "pushbell_application_id", BuildTimeConfig.APPLICATION_ID)
             signingConfig = signingConfigs.getByName("debug")
 
             optimization {
@@ -159,7 +158,6 @@ android {
                 "login_redirect_scheme",
                 "$oAuthRedirectSchemeBase.nightly",
             )
-            resValue("string", "pushbell_application_id", "${BuildTimeConfig.APPLICATION_ID}.nightly")
             matchingFallbacks += listOf("release")
             signingConfig = signingConfigs.getByName("nightly")
 
@@ -236,6 +234,24 @@ androidComponents {
     val gitBranchName = providers.of(GitBranchNameValueSource::class.java) {}
 
     onVariants { variant ->
+        // Pushbell: generate shortcuts.xml with a literal targetPackage
+        // (applicationId + build-type suffix); the static-shortcut parser
+        // does not resolve @string references there.
+        val suffix = when (variant.buildType) {
+            "debug" -> ".debug"
+            "nightly" -> ".nightly"
+            else -> ""
+        }
+        val capitalized = variant.name.replaceFirstChar { it.titlecase(Locale.getDefault()) }
+        val generateShortcuts = tasks.register<GenerateShortcutsTask>("generate${capitalized}Shortcuts") {
+            templateFile.set(layout.projectDirectory.file("src/main/shortcuts.xml.template"))
+            applicationId.set(BuildTimeConfig.APPLICATION_ID + suffix)
+        }
+        variant.sources.res?.addGeneratedSourceDirectory(
+            generateShortcuts,
+            GenerateShortcutsTask::outputDirectory,
+        )
+
         variant.buildConfigFields?.put("GIT_REVISION", gitRevision.map { BuildConfigField("String", "\"$it\"", null) })
         variant.buildConfigFields?.put("GIT_BRANCH_NAME", gitBranchName.map { BuildConfigField("String", "\"$it\"", null) })
 
