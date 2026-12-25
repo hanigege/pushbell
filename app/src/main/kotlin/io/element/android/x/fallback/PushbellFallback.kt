@@ -103,6 +103,7 @@ object PushbellFallback {
         var totalUnread = 0
         var newestEventId: String? = null
         var newestTs = 0L
+        val unreadItems = mutableListOf<UnreadItem>()
         val errors = mutableListOf<String>()
         for (session in sessions) {
             runCatching {
@@ -130,6 +131,7 @@ object PushbellFallback {
                     fetchUnread(fresh.homeserverUrl, fresh.accessToken)
                 }
                 totalUnread += result.unreadCount
+                unreadItems += result.items
                 if (result.newestTs > newestTs) {
                     newestTs = result.newestTs
                     newestEventId = result.newestEventId
@@ -175,7 +177,7 @@ object PushbellFallback {
                 }
                 Thread.sleep(1000)
             }
-            notifySummary(context, totalUnread)
+            notifySummary(context, totalUnread, unreadItems.sortedByDescending { it.ts })
             // 具体通知可能晚于 5 秒等待才到（同步慢时实测约 1 分钟，2026-12-24）：
             // 汇总发出后再延迟复查两次，具体通知一到就撤汇总，防双挂。
             Thread {
@@ -194,7 +196,21 @@ object PushbellFallback {
         }
     }
 
-    private data class UnreadResult(val unreadCount: Int, val newestEventId: String?, val newestTs: Long)
+    private data class UnreadItem(
+        val sender: String,
+        val roomId: String,
+        val body: String?,
+        val ts: Long,
+        val homeserverUrl: String,
+        val accessToken: String,
+    )
+
+    private data class UnreadResult(
+        val unreadCount: Int,
+        val newestEventId: String?,
+        val newestTs: Long,
+        val items: List<UnreadItem> = emptyList(),
+    )
 
     private fun fetchUnread(homeserverUrl: String, accessToken: String): UnreadResult {
         val base = homeserverUrl.trimEnd('/')
@@ -217,17 +233,40 @@ object PushbellFallback {
             var unread = 0
             var newestId: String? = null
             var newestTs = 0L
+            val items = mutableListOf<UnreadItem>()
             for (i in 0 until notifications.length()) {
                 val item = notifications.optJSONObject(i) ?: continue
                 if (item.optBoolean("read", true)) continue
                 unread++
                 val ts = item.optLong("ts", 0L)
+                val event = item.optJSONObject("event")
                 if (ts >= newestTs) {
                     newestTs = ts
-                    newestId = item.optJSONObject("event")?.optString("event_id")
+                    newestId = event?.optString("event_id")
                 }
+                // 内容通知：未加密房 event.content.body 直接可读；加密房无 body 回退汇总。
+                val content = event?.optJSONObject("content")
+                val body = when {
+                    event?.optString("type") != "m.room.message" -> null
+                    content == null -> null
+                    else -> when (content.optString("msgtype")) {
+                        "m.image" -> "[图片]"
+                        "m.video" -> "[视频]"
+                        "m.audio" -> "[语音]"
+                        "m.file" -> "[文件] " + content.optString("body")
+                        else -> content.optString("body").takeIf { it.isNotBlank() }
+                    }
+                }
+                items += UnreadItem(
+                    sender = event?.optString("sender").orEmpty(),
+                    roomId = item.optString("room_id"),
+                    body = body,
+                    ts = ts,
+                    homeserverUrl = homeserverUrl,
+                    accessToken = accessToken,
+                )
             }
-            return UnreadResult(unread, newestId, newestTs)
+            return UnreadResult(unread, newestId, newestTs, items)
         } finally {
             connection.disconnect()
         }
@@ -251,7 +290,29 @@ object PushbellFallback {
         }
     }
 
-    private fun notifySummary(context: Context, unreadCount: Int) {
+    private val APP_TITLE: String get() = io.element.android.appconfig.PushbellConfig.APP_NAME
+
+    /** 房间名（一次请求，失败回退发送者名）。 */
+    private fun fetchRoomName(item: UnreadItem): String? = runCatching {
+        val base = item.homeserverUrl.trimEnd('/')
+        val room = java.net.URLEncoder.encode(item.roomId, "UTF-8")
+        val connection = (URL("$base/_matrix/client/v3/rooms/$room/state/m.room.name/")
+            .openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Authorization", "Bearer ${item.accessToken}")
+        }
+        try {
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                .optString("name").takeIf { it.isNotBlank() }
+        } finally {
+            connection.disconnect()
+        }
+    }.getOrNull()
+
+    private fun notifySummary(context: Context, unreadCount: Int, items: List<UnreadItem> = emptyList()) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
@@ -268,16 +329,43 @@ object PushbellFallback {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        // 有内容（未加密房）直接显示最新一条，标题房间名/发送者；无内容回退汇总。
+        val newest = items.firstOrNull { it.body != null }
+        val senderName = newest?.sender
+            ?.removePrefix("@")?.substringBefore(":")?.takeIf { it.isNotBlank() }
+        val title: String
+        val text: String
+        if (newest != null) {
+            title = fetchRoomName(newest) ?: senderName ?: APP_TITLE
+            text = if (unreadCount > 1 && senderName != null) {
+                "$senderName: ${newest.body}（共 $unreadCount 条未读）"
+            } else {
+                newest.body.orEmpty()
+            }
+        } else {
+            title = APP_TITLE
+            text = "未读消息 $unreadCount 条"
+        }
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle(io.element.android.appconfig.PushbellConfig.APP_NAME)
-            .setContentText("未读消息 $unreadCount 条")
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setOnlyAlertOnce(false)
-            .build()
+        if (newest != null && items.size > 1) {
+            val lines = items.take(5).reversed().mapNotNull { item ->
+                val body = item.body ?: return@mapNotNull null
+                val name = item.sender.removePrefix("@").substringBefore(":")
+                if (name.isBlank()) body else "$name: $body"
+            }
+            if (lines.isNotEmpty()) {
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText(lines.joinToString("\n")))
+            }
+        }
+        val notification = builder.build()
         manager.cancel(NOTIFICATION_ID)
         manager.notify(NOTIFICATION_ID, notification)
     }
