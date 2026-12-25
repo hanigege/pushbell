@@ -284,14 +284,14 @@ private fun OnBoardingButtons(
     ButtonColumnMolecule {
         if (state.defaultAccountProvider == null) {
             Button(
-                text = stringResource(R.string.screen_onboarding_pushbell_mas_login),
+                text = stringResource(R.string.screen_onboarding_pushbell_mas_login, io.element.android.appconfig.PushbellConfig.APP_NAME),
                 onClick = { state.eventSink(OnBoardingEvent.OnSignIn(AccountProvider.Generic(io.element.android.appconfig.PushbellConfig.HOMESERVER_DOMAIN))) },
                 showProgress = isLoading,
                 enabled = !isLoading,
                 modifier = Modifier.fillMaxWidth().testTag(TestTags.onBoardingMasSignIn),
             )
             Text(
-                text = stringResource(R.string.screen_onboarding_pushbell_mas_hint),
+                text = stringResource(R.string.screen_onboarding_pushbell_mas_hint, io.element.android.appconfig.PushbellConfig.APP_NAME),
                 style = ElementTheme.typography.fontBodySmRegular,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),

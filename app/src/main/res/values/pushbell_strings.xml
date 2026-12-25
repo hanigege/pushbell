@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pushbell_fallback_short_label">兜底状态</string>
-    <string name="pushbell_fallback_long_label">Pushbell兜底状态</string>
+    <string name="pushbell_fallback_long_label">兜底状态</string>
 </resources>

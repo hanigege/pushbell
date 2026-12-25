@@ -90,7 +90,7 @@ class PushbellPushService : Service() {
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("Pushbell")
+            .setContentTitle(io.element.android.appconfig.PushbellConfig.APP_NAME)
             .setContentText("消息推送连接中")
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -226,7 +226,7 @@ class PushbellPushService : Service() {
                     pushKey = config.httpBase + "/" + topic + "?up=1",
                     appId = packageName.removeSuffix(".debug") + ".push",
                     url = endpoint,
-                    appDisplayName = "Pushbell",
+                    appDisplayName = io.element.android.appconfig.PushbellConfig.APP_NAME,
                     deviceDisplayName = "MyDevice",
                     profileTag = null,
                     lang = "en",

@@ -256,7 +256,7 @@ object PushbellFallback {
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "消息提醒（兜底）", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "推送通道断开时，Pushbell定时检查到的新消息提醒"
+                    description = "推送通道断开时定时检查到的新消息提醒"
                 },
             )
         }
@@ -270,7 +270,7 @@ object PushbellFallback {
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("Pushbell")
+            .setContentTitle(io.element.android.appconfig.PushbellConfig.APP_NAME)
             .setContentText("未读消息 $unreadCount 条")
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
