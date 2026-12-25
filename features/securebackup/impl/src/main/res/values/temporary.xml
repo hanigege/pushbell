@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_recovery_key_checking">Checking recovery key…</string>
+    <string name="screen_recovery_key_check_failed">Unable to check the recovery key. Wait for account data to sync, then retry.</string>
+    <string name="screen_recovery_key_check_mismatch">The recovery key does not match. Check it and try again.</string>
+</resources>

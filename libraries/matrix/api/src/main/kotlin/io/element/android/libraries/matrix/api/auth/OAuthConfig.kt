@@ -8,24 +8,14 @@
 
 package io.element.android.libraries.matrix.api.auth
 
-import io.element.android.libraries.matrix.api.BuildConfig
-
 object OAuthConfig {
-    // This *can* be null if the build time config field is not set
-    @Suppress("UNNECESSARY_SAFE_CALL")
-    val CLIENT_URI = BuildConfig.OAUTH_CLIENT_URI_PATH?.let {
-        // Concatenate the base URI and the path, ensuring there is exactly one '/' between them
-        "${BuildConfig.CLIENT_URI.trimEnd('/')}/${it.trimStart('/')}"
-    } ?: BuildConfig.CLIENT_URI
+    // MAS 要求客户端网址的反向域名与包名回调 scheme 匹配；值来自 pushbell.properties 的 oauth.clientUri。
+    val CLIENT_URI: String = io.element.android.libraries.matrix.api.BuildConfig.CLIENT_URI
 
-    // Note: host must match with the host of CLIENT_URI
-    const val LOGO_URI = BuildConfig.LOGO_URI
-
-    // Note: host must match with the host of CLIENT_URI
-    const val TOS_URI = BuildConfig.TOS_URI
-
-    // Note: host must match with the host of CLIENT_URI
-    const val POLICY_URI = BuildConfig.POLICY_URI
+    // 未发布Pushbell的公开图片或条款页面时，不提交 Element 域名的品牌元数据。
+    val LOGO_URI: String? = null
+    val TOS_URI: String? = null
+    val POLICY_URI: String? = null
 
     // Some homeservers/auth issuers don't support dynamic client registration, and have to be registered manually
     val STATIC_REGISTRATIONS = mapOf(

@@ -16,6 +16,7 @@ object TestTags {
      * OnBoarding screen.
      */
     val onBoardingSignIn = TestTag("onboarding-sign_in")
+    val onBoardingMasSignIn = TestTag("onboarding-mas_sign_in")
 
     /**
      * Login screen.
@@ -29,6 +30,9 @@ object TestTags {
      * Verification screen.
      */
     val recoveryKey = TestTag("verification-recovery_key")
+    val recoveryKeySubmit = TestTag("verification-recovery_key-submit")
+    val recoveryKeyValidation = TestTag("verification-recovery_key-validation")
+    val recoveryKeyRetry = TestTag("verification-recovery_key-retry")
     val customRecoveryPassphrase = TestTag("verification-custom_recovery_passphrase")
     val customRecoveryPassphraseConfirm = TestTag("verification-custom_recovery_passphrase_confirm")
 

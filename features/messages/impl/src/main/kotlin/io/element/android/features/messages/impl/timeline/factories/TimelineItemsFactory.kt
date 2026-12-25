@@ -69,8 +69,9 @@ class TimelineItemsFactory(
 
     suspend fun replaceWith(timelineItems: List<MatrixTimelineItem>) = withContext(dispatchers.computation) {
         lock.withLock {
-            diffCacheUpdater.updateWith(timelineItems)
-            buildAndEmitTimelineItemStates(timelineItems)
+            val visibleItems = hideDeletedMessages(timelineItems)
+            diffCacheUpdater.updateWith(visibleItems)
+            buildAndEmitTimelineItemStates(visibleItems)
         }
     }
 

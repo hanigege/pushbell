@@ -20,6 +20,15 @@ android {
     }
 
     defaultConfig {
+        // Pushbell parameters, sourced from pushbell.properties via BuildTimeConfig.
+        buildConfigFieldStr(name = "PUSHBELL_APP_NAME", value = config.PushbellProperties.get("app.name", "Pushbell"))
+        buildConfigFieldStr(name = "PUSHBELL_HOMESERVER_DOMAIN", value = config.PushbellProperties.get("homeserver.domain", "example.com"))
+        buildConfigFieldStr(name = "PUSHBELL_HOMESERVER_URL", value = config.PushbellProperties.get("homeserver.url", "https://matrix.example.com"))
+        buildConfigFieldStr(name = "PUSHBELL_NTFY_HTTP_BASE", value = config.PushbellProperties.get("ntfy.httpBase", "https://ntfy.example.com"))
+        buildConfigFieldStr(name = "PUSHBELL_NTFY_WS_BASE", value = config.PushbellProperties.get("ntfy.wsBase", "wss://ntfy.example.com"))
+        buildConfigFieldStr(name = "PUSHBELL_NTFY_USERNAME", value = config.PushbellProperties.get("ntfy.username", "pushbell"))
+        buildConfigFieldStr(name = "PUSHBELL_NTFY_PASSWORD", value = config.PushbellProperties.get("ntfy.password", "CHANGE_ME_PLACEHOLDER_PASSWORD"))
+        buildConfigFieldStr(name = "PUSHBELL_BUILTIN_DOMAINS", value = config.PushbellProperties.get("push.builtinDomains", "example.com"))
         buildConfigFieldStr(
             name = "URL_POLICY",
             value = if (isEnterpriseBuild) {

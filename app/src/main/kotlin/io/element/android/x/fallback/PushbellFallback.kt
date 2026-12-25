@@ -1,0 +1,330 @@
+/*
+ * Copyright 2026 Pushbell contributors.
+ *
+ * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+ */
+
+package io.element.android.x.fallback
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import io.element.android.libraries.architecture.bindings
+import io.element.android.libraries.matrix.api.core.UserId
+import io.element.android.x.di.AppBindings
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * Pushbell后台同步兜底（正式版，取代探针）。
+ *
+ * 背景：墙内无 FCM，推送靠 ntfy 长连接（UnifiedPush），国产 ROM 会静默杀掉它，
+ * 用户无从得知。本兜底每 30 分钟由系统叫醒一次（WorkManager 周期任务，
+ * 已在华为默认电池设置下真机验证执行率），直连 homeserver 查未读通知，
+ * 有新未读且近期没收到过推送时，弹一条汇总通知。
+ *
+ * 设计原则（方便跟官方升级）：
+ * - 全部逻辑在本包内，上游文件只留最小触点，清单见 docs/PUSHBELL.md。
+ * - 不打开 Rust SDK 加密库、不走 sliding sync，只用标准 Matrix CS API
+ *   `GET /_matrix/client/v3/notifications`（自带 push rules 过滤）+ 现有 SessionStore。
+ * - 汇总通知而非逐条：加密房间内容不在后台解密，只报数量。
+ */
+object PushbellFallback {
+    private const val WORK_NAME = "pushbell-background-fallback"
+    private const val PROBE_WORK_NAME = "pushbell-background-probe"
+    private const val LOG_FILE = "pushbell-fallback-log.txt"
+    private const val MAX_LOG_BYTES = 64 * 1024
+
+    /** 与 UnifiedPush 接收器共用的 prefs 名/键（接收器侧为两行内联代码，改名须同步）。 */
+    const val PREFS_NAME = "pushbell_fallback"
+    const val KEY_LAST_PUSH_AT = "last_push_at"
+
+    private const val KEY_LAST_NOTIFIED_EVENT = "last_notified_event"
+    private const val KEY_LAST_UNREAD_COUNT = "last_unread_count"
+
+    /** 近期收到过推送则跳过：推送链路健康时不重复打扰，也省电。 */
+    private const val PUSH_RECENT_MS = 40 * 60 * 1000L
+
+    private const val CHANNEL_ID = "pushbell_fallback"
+    private const val NOTIFICATION_ID = 0x4d54 // "MT"
+
+    fun schedule(context: Context) {
+        val workManager = WorkManager.getInstance(context)
+        // 探针版遗留的周期任务一并取消，避免双跑。
+        workManager.cancelUniqueWork(PROBE_WORK_NAME)
+        val request = PeriodicWorkRequestBuilder<PushbellFallbackWorker>(30, TimeUnit.MINUTES).build()
+        workManager.enqueueUniquePeriodicWork(
+            WORK_NAME,
+            ExistingPeriodicWorkPolicy.KEEP,
+            request,
+        )
+    }
+
+    /** 一轮检查。返回结果摘要（同时写日志，供状态页查看）。 */
+    @Volatile private var lastCheckAt = 0L
+
+    fun checkOnce(context: Context, force: Boolean = false): String {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastCheckAt < 15_000L) return "skip: checked just now"
+        lastCheckAt = nowMs
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+
+        val bindings = context.bindings<AppBindings>()
+        if (bindings.appForegroundStateService().isInForeground.value) {
+            return log(context, "skip: app in foreground")
+        }
+        val lastPushAt = prefs.getLong(KEY_LAST_PUSH_AT, 0L)
+        if (!force && lastPushAt > 0 && now - lastPushAt < PUSH_RECENT_MS) {
+            return log(context, "skip: push received ${((now - lastPushAt) / 60000)}m ago")
+        }
+
+        val sessions = runBlocking { bindings.sessionStore().getAllSessions() }
+            .filter { it.isTokenValid }
+        if (sessions.isEmpty()) {
+            return log(context, "skip: no valid session")
+        }
+
+        var totalUnread = 0
+        var newestEventId: String? = null
+        var newestTs = 0L
+        val errors = mutableListOf<String>()
+        for (session in sessions) {
+            runCatching {
+                val result = try {
+                    fetchUnread(session.homeserverUrl, session.accessToken)
+                } catch (e: IllegalStateException) {
+                    if (e.message != "HTTP 401") throw e
+                    // 存量 access token 过期：仅 getOrRestore 不会刷新（2026-12-20 实测连串 401），
+                    // 必须让 SDK 真发请求遇 401 自动用 refresh token 换新令牌并写回 SessionStore。
+                    // pushbell.16 起用轻量 getProfile 触发，不再 startSync 整套 sliding sync 突发（耗电）。
+                    val client = runBlocking {
+                        bindings.matrixClientProvider().getOrRestore(UserId(session.userId)).getOrThrow()
+                    }
+                    runBlocking { client.getProfile(UserId(session.userId)) }
+                    var fresh = session
+                    repeat(25) {
+                        if (fresh.accessToken != session.accessToken) return@repeat
+                        Thread.sleep(1000)
+                        fresh = runBlocking { bindings.sessionStore().getAllSessions() }
+                            .firstOrNull { it.userId == session.userId } ?: session
+                    }
+                    if (fresh.accessToken == session.accessToken) {
+                        log(context, "token refresh: no new token after profile")
+                    }
+                    fetchUnread(fresh.homeserverUrl, fresh.accessToken)
+                }
+                totalUnread += result.unreadCount
+                if (result.newestTs > newestTs) {
+                    newestTs = result.newestTs
+                    newestEventId = result.newestEventId
+                }
+            }.onFailure { errors += "${session.userId}: ${it.message}" }
+        }
+        if (errors.isNotEmpty() && totalUnread == 0 && newestEventId == null) {
+            // 常见原因：access token 过期（MAS 刷新需 App 前台运行）。不弹通知，等下轮。
+            return log(context, "error: ${errors.joinToString("; ")}")
+        }
+
+        val lastNotified = prefs.getString(KEY_LAST_NOTIFIED_EVENT, null)
+        val shouldNotify = PushbellFallbackDecision.shouldNotify(
+            unreadCount = totalUnread,
+            newestEventId = newestEventId,
+            lastNotifiedEventId = lastNotified,
+        )
+        prefs.edit()
+            .putInt(KEY_LAST_UNREAD_COUNT, totalUnread)
+            .apply {
+                if (shouldNotify && newestEventId != null) {
+                    putString(KEY_LAST_NOTIFIED_EVENT, newestEventId)
+                }
+                if (totalUnread == 0) {
+                    // 全部已读后清掉标记，之后的新消息重新提醒。
+                    remove(KEY_LAST_NOTIFIED_EVENT)
+                }
+            }
+            .apply()
+
+        // 具体消息通知已在通知栏时汇总冗余（双占双响）：撤掉汇总不发。
+        // 推送触发时具体通知可能晚几秒到，最多等 5 秒再决定；兜底查到未读
+        // 且无具体通知时才发汇总。全部已读也撤汇总。
+        if (totalUnread == 0 || hasNativeMessageNotification(context)) {
+            cancelSummary(context)
+            return log(context, "ok: unread=$totalUnread newest=$newestEventId (summary suppressed)")
+        }
+        return if (shouldNotify) {
+            repeat(5) {
+                if (hasNativeMessageNotification(context)) {
+                    cancelSummary(context)
+                    return log(context, "ok: unread=$totalUnread newest=$newestEventId (native arrived)")
+                }
+                Thread.sleep(1000)
+            }
+            notifySummary(context, totalUnread)
+            // 具体通知可能晚于 5 秒等待才到（同步慢时实测约 1 分钟，2026-12-24）：
+            // 汇总发出后再延迟复查两次，具体通知一到就撤汇总，防双挂。
+            Thread {
+                for (delayMs in longArrayOf(15_000L, 45_000L)) {
+                    Thread.sleep(delayMs)
+                    if (hasNativeMessageNotification(context)) {
+                        cancelSummary(context)
+                        log(context, "summary cancelled: native arrived late")
+                        break
+                    }
+                }
+            }.start()
+            log(context, "notified: unread=$totalUnread newest=$newestEventId")
+        } else {
+            log(context, "ok: unread=$totalUnread newest=$newestEventId (no new)")
+        }
+    }
+
+    private data class UnreadResult(val unreadCount: Int, val newestEventId: String?, val newestTs: Long)
+
+    private fun fetchUnread(homeserverUrl: String, accessToken: String): UnreadResult {
+        val base = homeserverUrl.trimEnd('/')
+        val url = URL("$base/_matrix/client/v3/notifications?limit=50")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 15_000
+            setRequestProperty("Authorization", "Bearer $accessToken")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val code = connection.responseCode
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw IllegalStateException("HTTP $code")
+            }
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val notifications = JSONObject(body).optJSONArray("notifications")
+                ?: return UnreadResult(0, null, 0)
+            var unread = 0
+            var newestId: String? = null
+            var newestTs = 0L
+            for (i in 0 until notifications.length()) {
+                val item = notifications.optJSONObject(i) ?: continue
+                if (item.optBoolean("read", true)) continue
+                unread++
+                val ts = item.optLong("ts", 0L)
+                if (ts >= newestTs) {
+                    newestTs = ts
+                    newestId = item.optJSONObject("event")?.optString("event_id")
+                }
+            }
+            return UnreadResult(unread, newestId, newestTs)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** 通知栏里是否已有上游具体消息通知（排除汇总/常驻推送/诊断类）。 */
+    private fun hasNativeMessageNotification(context: Context): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return runCatching {
+            manager.activeNotifications.any {
+                it.id != NOTIFICATION_ID && it.id != 0x4d55 && it.id != 1001 &&
+                    it.id != 888 && it.id != 889 &&
+                    it.notification.channelId != CHANNEL_ID
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun cancelSummary(context: Context) {
+        runCatching {
+            context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
+    }
+
+    private fun notifySummary(context: Context, unreadCount: Int) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "消息提醒（兜底）", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "推送通道断开时，Pushbell定时检查到的新消息提醒"
+                },
+            )
+        }
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: Intent()
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("Pushbell")
+            .setContentText("未读消息 $unreadCount 条")
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setOnlyAlertOnce(false)
+            .build()
+        manager.cancel(NOTIFICATION_ID)
+        manager.notify(NOTIFICATION_ID, notification)
+    }
+
+    fun log(context: Context, event: String): String {
+        val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        val line = "$time $event"
+        runCatching {
+            val file = File(context.filesDir, LOG_FILE)
+            if (file.exists() && file.length() > MAX_LOG_BYTES) {
+                // 只保留后一半，避免无限增长。
+                val text = file.readText()
+                file.writeText(text.substring(text.length / 2))
+            }
+            file.appendText("$line\n")
+        }
+        return line
+    }
+
+    fun readLog(context: Context): String {
+        val file = File(context.filesDir, LOG_FILE)
+        return if (file.exists()) file.readText() else "(暂无记录)"
+    }
+}
+
+/** 纯决策逻辑，单独抽出便于单元测试与跟版时核对语义。 */
+object PushbellFallbackDecision {
+    fun shouldNotify(unreadCount: Int, newestEventId: String?, lastNotifiedEventId: String?): Boolean {
+        if (unreadCount <= 0 || newestEventId.isNullOrEmpty()) return false
+        return newestEventId != lastNotifiedEventId
+    }
+}
+
+class PushbellFallbackWorker(
+    context: Context,
+    params: WorkerParameters,
+) : Worker(context, params) {
+    override fun doWork(): Result {
+        // 顺带把内置推送服务拉起来（被系统杀掉时靠周期检查复活）。
+        PushbellPushService.start(applicationContext)
+        return runCatching {
+            PushbellFallback.checkOnce(applicationContext)
+            Result.success()
+        }.getOrElse {
+            PushbellFallback.log(applicationContext, "worker error: ${it.message}")
+            // 不重试：下一周期自然再查，避免异常时高频唤醒耗电。
+            Result.success()
+        }
+    }
+}

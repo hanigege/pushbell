@@ -30,6 +30,7 @@ class FakeEncryptionService(
     private val getUserIdentityResult: (UserId) -> Result<IdentityState?> = { lambdaError() },
     private val enableRecoveryLambda: (Boolean, String?) -> Result<String> = { _, _ -> lambdaError() },
     private val resetRecoveryKeyLambda: () -> Result<String> = { Result.success(FAKE_RECOVERY_KEY) },
+    private val checkRecoveryKeyLambda: suspend (String) -> Result<Boolean> = { lambdaError() },
     private val generateRecoveryKeyLambda: () -> String = { FAKE_RECOVERY_KEY },
     private val activateRecoveryKeyLambda: () -> Result<Unit> = { Result.success(Unit) },
 ) : EncryptionService {
@@ -83,6 +84,8 @@ class FakeEncryptionService(
         recoverFailure?.let { return Result.failure(it) }
         return Result.success(Unit)
     }
+
+    override suspend fun checkRecoveryKey(recoveryKey: String): Result<Boolean> = checkRecoveryKeyLambda(recoveryKey)
 
     fun emitIsLastDevice(isLastDevice: Boolean) {
         this.isLastDevice.value = isLastDevice

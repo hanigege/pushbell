@@ -15,4 +15,14 @@
         <data android:mimeType="*/*" />
         <category android:name="io.element.android.category.SHARE_TARGET" />
     </share-target>
+    <shortcut
+        android:shortcutId="pushbell_fallback"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/pushbell_fallback_short_label"
+        android:shortcutLongLabel="@string/pushbell_fallback_long_label">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="org.example.pushbell.debug"
+            android:targetClass="io.element.android.x.fallback.PushbellFallbackActivity" />
+    </shortcut>
 </shortcuts>

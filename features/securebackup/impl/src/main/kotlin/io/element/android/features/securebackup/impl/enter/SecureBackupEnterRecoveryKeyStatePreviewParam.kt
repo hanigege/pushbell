@@ -25,6 +25,9 @@ open class SecureBackupEnterRecoveryKeyStatePreviewParam : PreviewParameterProvi
             aSecureBackupEnterRecoveryKeyState(submitAction = AsyncAction.Loading),
             aSecureBackupEnterRecoveryKeyState(submitAction = AsyncAction.Failure(Exception("A Failure"))),
             aSecureBackupEnterRecoveryKeyState(displayTextFieldContents = false),
+            aSecureBackupEnterRecoveryKeyState(isSubmitEnabled = false, validationAction = AsyncAction.Loading),
+            aSecureBackupEnterRecoveryKeyState(isSubmitEnabled = false, validationAction = AsyncAction.Success(false)),
+            aSecureBackupEnterRecoveryKeyState(isSubmitEnabled = false, validationAction = AsyncAction.Failure(Exception("Not synced"))),
         )
 }
 
@@ -33,6 +36,7 @@ fun aSecureBackupEnterRecoveryKeyState(
     isSubmitEnabled: Boolean = recoveryKey.isNotEmpty(),
     displayTextFieldContents: Boolean = true,
     submitAction: AsyncAction<Unit> = AsyncAction.Uninitialized,
+    validationAction: AsyncAction<Boolean> = if (recoveryKey.isBlank()) AsyncAction.Uninitialized else AsyncAction.Success(true),
     eventSink: (SecureBackupEnterRecoveryKeyEvent) -> Unit = {},
 ) = SecureBackupEnterRecoveryKeyState(
     recoveryKey = TextFieldState(recoveryKey),
@@ -44,6 +48,7 @@ fun aSecureBackupEnterRecoveryKeyState(
         inProgress = submitAction.isLoading(),
     ),
     isSubmitEnabled = isSubmitEnabled,
+    validationAction = validationAction,
     submitAction = submitAction,
     eventSink = eventSink,
 )

@@ -95,7 +95,7 @@ class TimelineItemsFactoryTest {
     }
 
     @Test
-    fun `redacted message keeps its thread info`() = runTest {
+    fun `deleted thread response is hidden`() = runTest {
         val factory = aTimelineItemsFactory(
             config = TimelineItemsFactoryConfig(
                 computeReadReceipts = false,
@@ -125,7 +125,7 @@ class TimelineItemsFactoryTest {
                 ?.threadInfo
             cancelAndIgnoreRemainingEvents()
         }
-        assertThat(threadInfo).isEqualTo(TimelineItemThreadInfo.ThreadResponse(A_THREAD_ID))
+        assertThat(threadInfo).isNull()
     }
 
     @Test

@@ -13,11 +13,14 @@ package io.element.android.features.securebackup.impl.enter
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.AndroidComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runAndroidComposeUiTest
 import com.google.common.truth.Truth.assertThat
@@ -105,6 +108,38 @@ class SecureBackupEnterRecoveryKeyViewTest : RobolectricTest() {
         )
         onNodeWithTag(TestTags.recoveryKey.value).performImeAction()
         recorder.assertSingle(SecureBackupEnterRecoveryKeyEvent.Submit)
+    }
+
+    @Test
+    fun `密钥不匹配时按钮禁用且键盘不能提交`() = runAndroidComposeUiTest {
+        val recorder = EventsRecorder<SecureBackupEnterRecoveryKeyEvent>()
+        setSecureBackupEnterRecoveryKeyView(
+            aSecureBackupEnterRecoveryKeyState(
+                recoveryKey = "1234",
+                isSubmitEnabled = false,
+                validationAction = AsyncAction.Success(false),
+                eventSink = recorder,
+            ),
+        )
+        onNodeWithTag(TestTags.recoveryKeySubmit.value).assertIsNotEnabled()
+        onNodeWithTag(TestTags.recoveryKeyValidation.value).performScrollTo().assertIsDisplayed()
+        onNodeWithTag(TestTags.recoveryKey.value).performImeAction()
+        recorder.assertEmpty()
+    }
+
+    @Test
+    fun `检查出错时可以重试`() = runAndroidComposeUiTest {
+        val recorder = EventsRecorder<SecureBackupEnterRecoveryKeyEvent>()
+        setSecureBackupEnterRecoveryKeyView(
+            aSecureBackupEnterRecoveryKeyState(
+                isSubmitEnabled = false,
+                validationAction = AsyncAction.Failure(IllegalStateException("Not synced")),
+                eventSink = recorder,
+            ),
+        )
+        onNodeWithTag(TestTags.recoveryKeySubmit.value).assertIsNotEnabled()
+        onNodeWithTag(TestTags.recoveryKeyRetry.value).performScrollTo().assertIsDisplayed().performClick()
+        recorder.assertSingle(SecureBackupEnterRecoveryKeyEvent.RetryValidation)
     }
 
     @Test

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_onboarding_pushbell_mas_login" translatable="false">Pushbell账号登录（MAS）</string>
+    <string name="screen_onboarding_pushbell_mas_hint" translatable="false">在系统浏览器完成认证，登录后自动返回Pushbell</string>
+</resources>

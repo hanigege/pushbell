@@ -36,7 +36,9 @@ class DefaultEnterpriseService(
 ) : EnterpriseService {
     override suspend fun isEnterpriseUser(sessionId: SessionId) = false
     override suspend fun tweakMasUrl(url: String, httpClient: HttpClient) = url
-    override fun accountProviderAllowList(): List<AccountProvider> = emptyList()
+    override fun accountProviderAllowList(): List<AccountProvider> = listOf(
+        AccountProvider.Managed(io.element.android.appconfig.PushbellConfig.HOMESERVER_DOMAIN, io.element.android.appconfig.PushbellConfig.HOMESERVER_URL, canUseServerName = true),
+    )
     override fun canConnectToAnyAccountProvider(): Boolean = true
     override suspend fun isAllowedToConnectToAccountProvider(accountProvider: AccountProvider) = true
     override suspend fun isElementProEnforced(serverName: String): Boolean = withContext(dispatchers.io) {

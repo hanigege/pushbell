@@ -85,6 +85,9 @@ interface EncryptionService {
      */
     suspend fun recover(recoveryKey: String): Result<Unit>
 
+    /** 检查恢复密钥或口令是否匹配账号的密钥描述，不导入密钥或修改备份。 */
+    suspend fun checkRecoveryKey(recoveryKey: String): Result<Boolean>
+
     /**
      * Wait for backup upload steady state.
      */

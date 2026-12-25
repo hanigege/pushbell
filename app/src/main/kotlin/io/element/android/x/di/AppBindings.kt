@@ -25,6 +25,9 @@ import io.element.android.libraries.featureflag.api.FeatureFlagService
 import io.element.android.libraries.matrix.api.platform.InitPlatformService
 import io.element.android.libraries.matrix.api.tracing.TracingService
 import io.element.android.libraries.preferences.api.store.AppPreferencesStore
+import io.element.android.libraries.matrix.api.MatrixClientProvider
+import io.element.android.libraries.sessionstorage.api.SessionStore
+import io.element.android.services.appnavstate.api.AppForegroundStateService
 import io.element.android.services.analytics.api.AnalyticsService
 
 @ContributesTo(AppScope::class)
@@ -40,6 +43,15 @@ interface AppBindings {
     fun lockScreenService(): LockScreenService
 
     fun preferencesStore(): AppPreferencesStore
+
+    /** For the Pushbell background-sync fallback. See docs/PUSHBELL.md. */
+    fun sessionStore(): SessionStore
+
+    /** For the Pushbell built-in push registration. See docs/PUSHBELL.md. */
+    fun matrixClientProvider(): MatrixClientProvider
+
+    /** For the Pushbell background-sync fallback. See docs/PUSHBELL.md. */
+    fun appForegroundStateService(): AppForegroundStateService
 
     fun migrationEntryPoint(): MigrationEntryPoint
 

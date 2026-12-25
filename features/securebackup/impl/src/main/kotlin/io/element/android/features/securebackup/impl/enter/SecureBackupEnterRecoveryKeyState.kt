@@ -19,6 +19,7 @@ data class SecureBackupEnterRecoveryKeyState(
     val recoveryKeyInputTransformation: InputTransformation,
     val recoveryKeyViewState: RecoveryKeyViewState,
     val isSubmitEnabled: Boolean,
+    val validationAction: AsyncAction<Boolean>,
     val submitAction: AsyncAction<Unit>,
     val eventSink: (SecureBackupEnterRecoveryKeyEvent) -> Unit
 )

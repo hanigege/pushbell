@@ -118,7 +118,6 @@ import io.element.android.libraries.designsystem.atomic.molecules.ComposerAlertM
 import io.element.android.libraries.designsystem.components.ExpandableBottomSheetLayout
 import io.element.android.libraries.designsystem.components.ExpandableBottomSheetLayoutState
 import io.element.android.libraries.designsystem.components.dialogs.ConfirmationDialog
-import io.element.android.libraries.designsystem.components.dialogs.TextFieldDialog
 import io.element.android.libraries.designsystem.components.rememberExpandableBottomSheetLayoutState
 import io.element.android.libraries.designsystem.preview.ElementPreview
 import io.element.android.libraries.designsystem.preview.PreviewsDayNight
@@ -528,15 +527,13 @@ fun MessagesView(
     )
 
     if (state.redactEventAction is MessagesState.ConfirmingRedaction) {
-        TextFieldDialog(
+        ConfirmationDialog(
             title = stringResource(R.string.screen_room_confirm_removal_title),
-            placeholder = stringResource(R.string.screen_room_confirm_removal_reason_placeholder),
-            supportingText = stringResource(R.string.screen_room_confirm_removal_reason_supporting_text),
-            value = null,
+            content = "",
             submitText = stringResource(CommonStrings.action_remove),
             destructiveSubmit = true,
-            onSubmit = { reason -> state.eventSink(MessagesEvent.ConfirmRedact(reason)) },
-            onDismissRequest = { state.eventSink(MessagesEvent.CancelRedact) },
+            onSubmitClick = { state.eventSink(MessagesEvent.ConfirmRedact(null)) },
+            onDismiss = { state.eventSink(MessagesEvent.CancelRedact) },
         )
     }
 }

@@ -124,13 +124,20 @@ class DefaultNotificationChannels(
         // risk a cold-start ANR.
         val config = runBlocking {
             val initial = appPreferencesStore.getNotificationSoundChannelConfig()
-            // Pre-dialog builds mapped the noisy `SystemDefault` to our bundled message.mp3.
-            // Now `SystemDefault` means Android's system tone, so untouched legacy state would
-            // silently flip sound. Promote it to `ElementDefault` once, gated on version==0 so the
-            // migration is idempotent.
-            if (initial.messageSoundVersion == 0 && initial.messageSound == NotificationSound.SystemDefault) {
-                appPreferencesStore.setMessageSoundAndIncrementVersion(NotificationSound.ElementDefault, title = null)
-                appPreferencesStore.getNotificationSoundChannelConfig()
+            // Pushbell: the bundled ElementDefault tone does not play on some Huawei
+            // devices (vibration only, verified on real hardware 2026-12-24), so
+            // Pushbell defaults to the system tone. Convert an existing
+            // ElementDefault choice once; the marker keeps a later manual
+            // ElementDefault selection from being reverted. See docs/PUSHBELL.md.
+            val pushbellPrefs = context.getSharedPreferences("pushbell_fallback", android.content.Context.MODE_PRIVATE)
+            if (!pushbellPrefs.getBoolean("pushbell_sound_system_default_v1", false)) {
+                pushbellPrefs.edit().putBoolean("pushbell_sound_system_default_v1", true).apply()
+                if (initial.messageSound == NotificationSound.ElementDefault) {
+                    appPreferencesStore.setMessageSoundAndIncrementVersion(NotificationSound.SystemDefault, title = null)
+                    appPreferencesStore.getNotificationSoundChannelConfig()
+                } else {
+                    initial
+                }
             } else {
                 initial
             }

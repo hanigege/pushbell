@@ -10,6 +10,7 @@ package io.element.android.features.securebackup.impl.enter
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,8 +26,10 @@ import io.element.android.features.securebackup.impl.tools.RecoveryKeyTools
 import io.element.android.libraries.architecture.AsyncAction
 import io.element.android.libraries.architecture.Presenter
 import io.element.android.libraries.architecture.runCatchingUpdatingState
+import io.element.android.libraries.architecture.runUpdatingState
 import io.element.android.libraries.matrix.api.encryption.EncryptionService
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Inject
@@ -46,6 +49,17 @@ class SecureBackupEnterRecoveryKeyPresenter(
         val submitAction: MutableState<AsyncAction<Unit>> = remember {
             mutableStateOf(AsyncAction.Uninitialized)
         }
+        var validationAttempt by remember { mutableStateOf(0) }
+        val validationKey = recoveryKey.text.toString()
+        val validationAction: MutableState<AsyncAction<Boolean>> = remember(validationKey, validationAttempt) {
+            mutableStateOf(if (validationKey.isBlank()) AsyncAction.Uninitialized else AsyncAction.Loading)
+        }
+        LaunchedEffect(validationKey, validationAttempt) {
+            if (validationKey.isNotBlank()) {
+                delay(300)
+                validationAction.runUpdatingState { encryptionService.checkRecoveryKey(validationKey) }
+            }
+        }
 
         fun handleEvent(event: SecureBackupEnterRecoveryKeyEvent) {
             when (event) {
@@ -53,9 +67,13 @@ class SecureBackupEnterRecoveryKeyPresenter(
                     submitAction.value = AsyncAction.Uninitialized
                 }
                 SecureBackupEnterRecoveryKeyEvent.Submit -> {
+                    // 同时保护按钮与键盘提交；旧输入的异步检查结果不能放行新输入。
                     // No need to remove the spaces, the SDK will do it.
-                    coroutineScope.submitRecoveryKey(recoveryKey.text.toString(), submitAction)
+                    if (validationKey == recoveryKey.text.toString() && validationAction.value.dataOrNull() == true && submitAction.value.isUninitialized()) {
+                        coroutineScope.submitRecoveryKey(recoveryKey.text.toString(), submitAction)
+                    }
                 }
+                SecureBackupEnterRecoveryKeyEvent.RetryValidation -> validationAttempt++
                 is SecureBackupEnterRecoveryKeyEvent.ChangeRecoveryKeyFieldContentsVisibility -> {
                     displayRecoveryKeyFieldContents = event.visible
                 }
@@ -72,7 +90,8 @@ class SecureBackupEnterRecoveryKeyPresenter(
                 displayTextFieldContents = displayRecoveryKeyFieldContents,
                 inProgress = submitAction.value.isLoading(),
             ),
-            isSubmitEnabled = recoveryKeyText.isNotEmpty() && submitAction.value.isUninitialized(),
+            isSubmitEnabled = validationAction.value.dataOrNull() == true && submitAction.value.isUninitialized(),
+            validationAction = validationAction.value,
             submitAction = submitAction.value,
             eventSink = ::handleEvent,
         )

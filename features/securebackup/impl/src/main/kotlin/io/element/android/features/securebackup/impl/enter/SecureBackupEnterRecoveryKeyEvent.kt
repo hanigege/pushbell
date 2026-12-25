@@ -12,4 +12,5 @@ sealed interface SecureBackupEnterRecoveryKeyEvent {
     data class ChangeRecoveryKeyFieldContentsVisibility(val visible: Boolean) : SecureBackupEnterRecoveryKeyEvent
     data object Submit : SecureBackupEnterRecoveryKeyEvent
     data object ClearDialog : SecureBackupEnterRecoveryKeyEvent
+    data object RetryValidation : SecureBackupEnterRecoveryKeyEvent
 }

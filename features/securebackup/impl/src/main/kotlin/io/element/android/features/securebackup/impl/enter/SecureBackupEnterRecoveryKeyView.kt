@@ -8,6 +8,7 @@
 
 package io.element.android.features.securebackup.impl.enter
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
+import io.element.android.compound.theme.ElementTheme
 import io.element.android.compound.tokens.generated.CompoundIcons
 import io.element.android.features.securebackup.impl.R
 import io.element.android.features.securebackup.impl.setup.views.RecoveryKeyView
@@ -26,6 +28,10 @@ import io.element.android.libraries.designsystem.modifiers.bringIntoViewOnImeVis
 import io.element.android.libraries.designsystem.preview.ElementPreview
 import io.element.android.libraries.designsystem.preview.PreviewsDayNight
 import io.element.android.libraries.designsystem.theme.components.Button
+import io.element.android.libraries.designsystem.theme.components.Text
+import io.element.android.libraries.designsystem.theme.components.TextButton
+import io.element.android.libraries.testtags.TestTags
+import io.element.android.libraries.testtags.testTag
 import io.element.android.libraries.ui.strings.CommonStrings
 
 @Composable
@@ -61,21 +67,43 @@ fun SecureBackupEnterRecoveryKeyView(
 private fun Content(
     state: SecureBackupEnterRecoveryKeyState,
 ) {
-    RecoveryKeyView(
-        modifier = Modifier
-            .bringIntoViewOnImeVisible()
-            .padding(top = 52.dp, bottom = 32.dp),
-        state = state.recoveryKeyViewState,
-        onClick = null,
-        recoveryKey = state.recoveryKey,
-        recoveryKeyInputTransformation = state.recoveryKeyInputTransformation,
-        onSubmit = {
-            state.eventSink.invoke(SecureBackupEnterRecoveryKeyEvent.Submit)
-        },
-        toggleRecoveryKeyVisibility = {
-            state.eventSink(SecureBackupEnterRecoveryKeyEvent.ChangeRecoveryKeyFieldContentsVisibility(it))
+    Column {
+        RecoveryKeyView(
+            modifier = Modifier
+                .bringIntoViewOnImeVisible()
+                .padding(top = 52.dp, bottom = 32.dp),
+            state = state.recoveryKeyViewState,
+            onClick = null,
+            recoveryKey = state.recoveryKey,
+            recoveryKeyInputTransformation = state.recoveryKeyInputTransformation,
+            onSubmit = {
+                if (state.isSubmitEnabled) state.eventSink.invoke(SecureBackupEnterRecoveryKeyEvent.Submit)
+            },
+            toggleRecoveryKeyVisibility = {
+                state.eventSink(SecureBackupEnterRecoveryKeyEvent.ChangeRecoveryKeyFieldContentsVisibility(it))
+            }
+        )
+        val validationMessage = when {
+            state.validationAction.isLoading() -> R.string.screen_recovery_key_checking
+            state.validationAction.isFailure() -> R.string.screen_recovery_key_check_failed
+            state.validationAction.dataOrNull() == false -> R.string.screen_recovery_key_check_mismatch
+            else -> null
         }
-    )
+        if (validationMessage != null) {
+            Text(
+                text = stringResource(validationMessage),
+                color = if (state.validationAction.isLoading()) ElementTheme.colors.textSecondary else ElementTheme.colors.textCriticalPrimary,
+                modifier = Modifier.testTag(TestTags.recoveryKeyValidation),
+            )
+        }
+        if (state.validationAction.isFailure()) {
+            TextButton(
+                text = stringResource(CommonStrings.action_retry),
+                modifier = Modifier.testTag(TestTags.recoveryKeyRetry),
+                onClick = { state.eventSink(SecureBackupEnterRecoveryKeyEvent.RetryValidation) },
+            )
+        }
+    }
 }
 
 @Composable
@@ -86,7 +114,7 @@ private fun ColumnScope.Buttons(
         text = stringResource(id = CommonStrings.action_continue),
         enabled = state.isSubmitEnabled,
         showProgress = state.submitAction.isLoading(),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag(TestTags.recoveryKeySubmit),
         onClick = {
             state.eventSink.invoke(SecureBackupEnterRecoveryKeyEvent.Submit)
         }

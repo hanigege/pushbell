@@ -9,11 +9,29 @@
 package io.element.android.x.oidc
 
 import com.google.common.truth.Truth.assertThat
+import io.element.android.libraries.matrix.api.auth.OAuthConfig
 import io.element.android.services.toolbox.test.strings.FakeStringProvider
+import io.element.android.x.BuildConfig
 import io.element.android.x.R
 import org.junit.Test
+import java.net.URI
 
 class DefaultOAuthRedirectUrlProviderTest {
+    @Test
+    fun `Pushbell回调满足 MAS 的反向域名约束`() {
+        val scheme = BuildConfig.APPLICATION_ID
+        val provider = DefaultOAuthRedirectUrlProvider(FakeStringProvider(defaultResult = scheme))
+        val redirect = URI(provider.provide())
+        val client = URI(OAuthConfig.CLIENT_URI)
+        val reverseHost = client.host.split('.').reversed().joinToString(".")
+        assertThat(client.scheme).isEqualTo("https")
+        assertThat(client.host).isEqualTo("pushbell.example.org")
+        assertThat(redirect.scheme == reverseHost || redirect.scheme.startsWith(reverseHost + ".")).isTrue()
+        assertThat(redirect.rawAuthority).isNull()
+        assertThat(redirect.rawFragment).isNull()
+        assertThat(redirect.path).isEqualTo("/")
+    }
+
     @Test
     fun `test provide`() {
         val stringProvider = FakeStringProvider(

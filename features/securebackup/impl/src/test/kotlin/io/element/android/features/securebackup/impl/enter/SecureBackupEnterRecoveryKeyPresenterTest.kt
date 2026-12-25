@@ -22,6 +22,7 @@ import io.element.android.libraries.matrix.test.AN_EXCEPTION
 import io.element.android.libraries.matrix.test.encryption.FakeEncryptionService
 import io.element.android.tests.testutils.WarmUpRule
 import io.element.android.tests.testutils.awaitLastSequentialItem
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -53,19 +54,22 @@ class SecureBackupEnterRecoveryKeyPresenterTest {
 
     @Test
     fun `present - enter recovery key`() = runTest {
-        val encryptionService = FakeEncryptionService()
+        val encryptionService = FakeEncryptionService(checkRecoveryKeyLambda = { Result.success(true) })
         val presenter = createPresenter(encryptionService)
         moleculeFlow(RecompositionMode.Immediate) {
             presenter.present()
         }.test {
             val initialState = awaitItem()
-            initialState.recoveryKey.setTextAndPlaceCursorAtEnd("1234")
+            initialState.recoveryKey.setTextAndPlaceCursorAtEnd("a valid recovery passphrase")
+            val checkingState = awaitItem()
+            assertThat(checkingState.isSubmitEnabled).isFalse()
+            assertThat(checkingState.validationAction).isEqualTo(AsyncAction.Loading)
             val withRecoveryKeyState = awaitItem()
             assertThat(withRecoveryKeyState.isSubmitEnabled).isTrue()
             assertThat(withRecoveryKeyState.recoveryKeyViewState).isEqualTo(
                 RecoveryKeyViewState(
                     recoveryKeyUserStory = RecoveryKeyUserStory.Enter,
-                    formattedRecoveryKey = "1234",
+                    formattedRecoveryKey = "a valid recovery passphrase",
                     displayTextFieldContents = false,
                     inProgress = false,
                 )
@@ -94,8 +98,62 @@ class SecureBackupEnterRecoveryKeyPresenterTest {
     }
 
     @Test
+    fun `密钥不匹配时按钮禁用且键盘提交也不触发恢复`() = runTest {
+        val presenter = createPresenter(FakeEncryptionService(checkRecoveryKeyLambda = { Result.success(false) }))
+        moleculeFlow(RecompositionMode.Immediate) { presenter.present() }.test {
+            awaitItem().recoveryKey.setTextAndPlaceCursorAtEnd("1234")
+            assertThat(awaitItem().isSubmitEnabled).isFalse()
+            val invalidState = awaitItem()
+            assertThat(invalidState.validationAction).isEqualTo(AsyncAction.Success(false))
+            assertThat(invalidState.isSubmitEnabled).isFalse()
+            invalidState.eventSink(SecureBackupEnterRecoveryKeyEvent.Submit)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `已通过的密钥一经修改立即禁用按钮并取消过期检查`() = runTest {
+        val presenter = createPresenter(FakeEncryptionService(checkRecoveryKeyLambda = {
+            delay(500)
+            Result.success(it == "correct")
+        }))
+        moleculeFlow(RecompositionMode.Immediate) { presenter.present() }.test {
+            awaitItem().recoveryKey.setTextAndPlaceCursorAtEnd("correct")
+            val checkingState = awaitItem()
+            checkingState.eventSink(SecureBackupEnterRecoveryKeyEvent.Submit)
+            val validState = awaitItem()
+            assertThat(validState.isSubmitEnabled).isTrue()
+            validState.recoveryKey.setTextAndPlaceCursorAtEnd("wrong")
+            val editingState = awaitItem()
+            assertThat(editingState.isSubmitEnabled).isFalse()
+            editingState.recoveryKey.setTextAndPlaceCursorAtEnd("")
+            val emptyState = awaitItem()
+            assertThat(emptyState.isSubmitEnabled).isFalse()
+            assertThat(emptyState.validationAction).isEqualTo(AsyncAction.Uninitialized)
+            expectNoEvents()
+        }
+    }
+
+    @Test
+    fun `检查失败时禁用按钮且重试成功后启用`() = runTest {
+        var result = Result.failure<Boolean>(AN_EXCEPTION)
+        val presenter = createPresenter(FakeEncryptionService(checkRecoveryKeyLambda = { result }))
+        moleculeFlow(RecompositionMode.Immediate) { presenter.present() }.test {
+            awaitItem().recoveryKey.setTextAndPlaceCursorAtEnd("correct")
+            awaitItem()
+            val failedState = awaitItem()
+            assertThat(failedState.validationAction).isEqualTo(AsyncAction.Failure(AN_EXCEPTION))
+            assertThat(failedState.isSubmitEnabled).isFalse()
+            result = Result.success(true)
+            failedState.eventSink(SecureBackupEnterRecoveryKeyEvent.RetryValidation)
+            assertThat(awaitItem().isSubmitEnabled).isFalse()
+            assertThat(awaitItem().isSubmitEnabled).isTrue()
+        }
+    }
+
+    @Test
     fun `present - a pasted recovery key loses its spaces, but typing a key keeps them`() = runTest {
-        val presenter = createPresenter()
+        val presenter = createPresenter(FakeEncryptionService(checkRecoveryKeyLambda = { Result.success(true) }))
         moleculeFlow(RecompositionMode.Immediate) {
             presenter.present()
         }.test {

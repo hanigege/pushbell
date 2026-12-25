@@ -58,6 +58,10 @@ class VectorUnifiedPushMessagingReceiver : MessagingReceiver() {
      * @param instance connection, for multi-account
      */
     override fun onMessage(context: Context, message: PushMessage, instance: String) {
+        // Pushbell fallback: record last push time so the periodic check can skip
+        // while push is healthy. Prefs name/key must match PushbellFallback.
+        context.getSharedPreferences("pushbell_fallback", Context.MODE_PRIVATE)
+            .edit().putLong("last_push_at", System.currentTimeMillis()).apply()
         // Start the foreground service to ensure the device stays awake while we handle the push and schedule and run the work.
         fetchPushForegroundServiceManager.start()
 

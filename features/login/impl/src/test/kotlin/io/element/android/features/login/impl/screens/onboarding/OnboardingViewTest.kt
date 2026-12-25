@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.AndroidComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runAndroidComposeUiTest
@@ -26,6 +27,7 @@ import io.element.android.libraries.architecture.AsyncData
 import io.element.android.libraries.matrix.api.accountprovider.AccountProvider
 import io.element.android.libraries.matrix.api.auth.OAuthDetails
 import io.element.android.libraries.matrix.test.AN_EXCEPTION
+import io.element.android.libraries.testtags.TestTags
 import io.element.android.libraries.ui.strings.CommonStrings
 import io.element.android.tests.testutils.EnsureNeverCalled
 import io.element.android.tests.testutils.EnsureNeverCalledWithParam
@@ -38,6 +40,16 @@ import io.element.android.tests.testutils.robolectric.RobolectricTestParameter
 import org.junit.Test
 
 class OnboardingViewTest : RobolectricTestParameter() {
+    @Test
+    fun `注册入口关闭时 MAS 登录仍可独立使用`() = runAndroidComposeUiTest {
+        val events = EventsRecorder<OnBoardingEvent>()
+        setOnboardingView(
+            state = anOnBoardingState(canCreateAccount = false, eventSink = events),
+        )
+        onNodeWithTag(TestTags.onBoardingMasSignIn.value).performClick()
+        events.assertSingle(OnBoardingEvent.OnSignIn(AccountProvider.Generic("example.com")))
+    }
+
     @Test
     fun `when can create account - clicking on create account calls the expected callback`() = runAndroidComposeUiTest {
         val eventSink = EventsRecorder<OnBoardingEvent>(expectEvents = false)

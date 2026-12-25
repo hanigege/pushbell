@@ -9,11 +9,11 @@
 package config
 
 object BuildTimeConfig {
-    const val APPLICATION_ID = "io.element.android.x"
-    const val APPLICATION_NAME = "Element X"
-    val METADATA_HOST_REVERSED: String? = null
+    val APPLICATION_ID: String = PushbellProperties.get("app.applicationId", "org.example.pushbell")
+    val APPLICATION_NAME: String = PushbellProperties.get("app.name", "Pushbell")
+    val METADATA_HOST_REVERSED: String? = APPLICATION_ID
     val OAUTH_CLIENT_URL_PATH: String? = "apps/android"
-    val URL_WEBSITE: String? = null
+    val URL_WEBSITE: String? = PushbellProperties.get("oauth.clientUri", "https://pushbell.example.org/")
     val URL_LOGO: String? = null
     val URL_COPYRIGHT: String? = null
     val URL_ACCEPTABLE_USE: String? = null
@@ -37,4 +37,24 @@ object BuildTimeConfig {
     const val ELEMENT_LINKS_ENABLED: Boolean = true
     const val ELEMENT_MOBILE_LINK_PATH: String = "/element/"
     const val MATRIX_SCHEME_LINKS_ENABLED: Boolean = false
+}
+
+/**
+ * Pushbell: single source of truth is `pushbell.properties` in the repo root.
+ * Read at build-configuration time; edit that file, not this one.
+ */
+object PushbellProperties {
+    private val values: Map<String, String> by lazy {
+        var dir: java.io.File? = java.io.File(System.getProperty("user.dir")).absoluteFile
+        var file: java.io.File? = null
+        while (dir != null && file == null) {
+            val candidate = java.io.File(dir, "pushbell.properties")
+            if (candidate.isFile) file = candidate else dir = dir.parentFile
+        }
+        val props = java.util.Properties()
+        file?.inputStream()?.use { props.load(it) }
+        props.stringPropertyNames().associateWith { props.getProperty(it).trim() }
+    }
+
+    fun get(key: String, default: String): String = values[key]?.takeIf { it.isNotEmpty() } ?: default
 }

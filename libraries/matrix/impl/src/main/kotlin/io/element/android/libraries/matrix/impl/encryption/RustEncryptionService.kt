@@ -52,7 +52,7 @@ import org.matrix.rustcomponents.sdk.RecoveryException as RustRecoveryException
 import org.matrix.rustcomponents.sdk.SteadyStateException as RustSteadyStateException
 
 class RustEncryptionService(
-    client: Client,
+    private val client: Client,
     syncService: RustSyncService,
     sessionCoroutineScope: CoroutineScope,
     private val dispatchers: CoroutineDispatchers,
@@ -271,6 +271,19 @@ class RustEncryptionService(
                 is RustRecoveryException.Import -> Unit
                 else -> throw it.mapRecoveryException()
             }
+        }
+    }
+
+    override suspend fun checkRecoveryKey(recoveryKey: String): Result<Boolean> = withContext(dispatchers.computation) {
+        runCatchingExceptions {
+            val defaultKey = checkNotNull(client.accountData("m.secret_storage.default_key")) {
+                "Secret storage default key is not synced yet"
+            }
+            val keyId = secretStorageKeyId(defaultKey)
+            val description = checkNotNull(client.accountData("m.secret_storage.key.$keyId")) {
+                "Secret storage key description is not synced yet"
+            }
+            matchesSecretStorageKey(recoveryKey, description)
         }
     }
 

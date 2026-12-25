@@ -37,7 +37,7 @@ import io.element.android.features.login.impl.R
 import io.element.android.features.login.impl.login.LoginModeEvent
 import io.element.android.features.login.impl.login.LoginModeView
 import io.element.android.libraries.architecture.AsyncData
-import io.element.android.libraries.designsystem.atomic.atoms.ElementLogoAtom
+import io.element.android.libraries.designsystem.atomic.atoms.PushbellLogoAtom
 import io.element.android.libraries.designsystem.atomic.atoms.ElementLogoAtomSize
 import io.element.android.libraries.designsystem.atomic.molecules.ButtonColumnMolecule
 import io.element.android.libraries.designsystem.atomic.pages.FlowStepPage
@@ -51,6 +51,7 @@ import io.element.android.libraries.designsystem.theme.components.IconButton
 import io.element.android.libraries.designsystem.theme.components.IconSource
 import io.element.android.libraries.designsystem.theme.components.Text
 import io.element.android.libraries.designsystem.theme.components.TextButton
+import io.element.android.libraries.matrix.api.accountprovider.AccountProvider
 import io.element.android.libraries.matrix.api.auth.OAuthDetails
 import io.element.android.libraries.permissions.api.localnetwork.LocalNetworkPermissionDialogView
 import io.element.android.libraries.testtags.TestTags
@@ -213,7 +214,7 @@ private fun OnBoardingContent(state: OnBoardingState) {
                 verticalBias = -0.4f
             )
         ) {
-            ElementLogoAtom(
+            PushbellLogoAtom(
                 size = ElementLogoAtomSize.Large,
                 modifier = Modifier.padding(top = ElementLogoAtomSize.Large.shadowRadius / 2)
             )
@@ -281,6 +282,21 @@ private fun OnBoardingButtons(
     }
 
     ButtonColumnMolecule {
+        if (state.defaultAccountProvider == null) {
+            Button(
+                text = stringResource(R.string.screen_onboarding_pushbell_mas_login),
+                onClick = { state.eventSink(OnBoardingEvent.OnSignIn(AccountProvider.Generic(io.element.android.appconfig.PushbellConfig.HOMESERVER_DOMAIN))) },
+                showProgress = isLoading,
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth().testTag(TestTags.onBoardingMasSignIn),
+            )
+            Text(
+                text = stringResource(R.string.screen_onboarding_pushbell_mas_hint),
+                style = ElementTheme.typography.fontBodySmRegular,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         val signInButtonStringRes = if (state.canLoginWithQrCode || state.canCreateAccount) {
             R.string.screen_onboarding_sign_in_manually
         } else {
@@ -296,11 +312,12 @@ private fun OnBoardingButtons(
         }
         val defaultAccountProvider = state.defaultAccountProvider
         if (defaultAccountProvider == null) {
-            Button(
+            TextButton(
                 text = stringResource(id = signInButtonStringRes),
                 onClick = {
                     onSignIn(state.mustChooseAccountProvider)
                 },
+                enabled = !isLoading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag(TestTags.onBoardingSignIn)

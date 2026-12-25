@@ -53,6 +53,13 @@ class DefaultPusherSubscriber(
         pushKey: String,
         gateway: String,
     ): Result<Unit> {
+        // Pushbell: 自家 homeserver 走内置推送订阅（见 docs/PUSHBELL.md）。
+        // 同一 device 只能留一条 pusher，上游 UnifiedPush 注册会顶掉内置那条，
+        // 故预置域名直接跳过上游注册。
+        val domain = matrixClient.sessionId.domainName
+        if (domain in io.element.android.appconfig.PushbellConfig.BUILTIN_PUSH_DOMAINS) {
+            return Result.success(Unit)
+        }
         val userDataStore = userPushStoreFactory.getOrCreate(matrixClient.sessionId)
         val isRegisteringAgain = userDataStore.getCurrentRegisteredPushKey() == pushKey
         if (isRegisteringAgain) {

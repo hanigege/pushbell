@@ -16,6 +16,19 @@ import org.junit.Test
 
 class OAuthConfigurationProviderTest {
     @Test
+    fun `Pushbell客户端元数据不包含其他域名的图片或条款`() {
+        val result = OAuthConfigurationProvider(
+            buildMeta = aBuildMeta(applicationName = "Pushbell"),
+            oAuthRedirectUrlProvider = FakeOAuthRedirectUrlProvider(provideResult = "org.example.pushbell.debug:/"),
+        ).get()
+        assertThat(result.clientUri).isEqualTo("https://pushbell.example.org/")
+        assertThat(result.redirectUri).isEqualTo("org.example.pushbell.debug:/")
+        assertThat(result.logoUri).isNull()
+        assertThat(result.tosUri).isNull()
+        assertThat(result.policyUri).isNull()
+    }
+
+    @Test
     fun get() {
         val result = OAuthConfigurationProvider(
             buildMeta = aBuildMeta(
