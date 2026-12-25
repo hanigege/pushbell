@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@drawable/pushbell_notification"
-    android:filter="true" />
+<!-- Pushbell notification small icon: bell silhouette (Material "notifications").
+     Android small icons are rendered from the alpha channel only and tinted by
+     the system, so this must be a true silhouette on a transparent background.
+     The previous bitmap pointed at a fully opaque grayscale PNG, which was
+     tinted into a solid block. Do not point this at a photographic/brand PNG. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2zM18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.64,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z" />
+</vector>

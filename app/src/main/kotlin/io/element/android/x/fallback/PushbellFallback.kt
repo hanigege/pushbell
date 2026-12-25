@@ -19,6 +19,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import io.element.android.libraries.architecture.bindings
 import io.element.android.libraries.matrix.api.core.UserId
+import io.element.android.x.R
 import io.element.android.x.di.AppBindings
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -352,7 +353,7 @@ object PushbellFallback {
             text = "未读消息 $unreadCount 条"
         }
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(pendingIntent)

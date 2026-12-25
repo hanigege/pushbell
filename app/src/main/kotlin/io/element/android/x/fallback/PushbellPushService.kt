@@ -25,6 +25,7 @@ import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.libraries.matrix.api.core.UserId
 import io.element.android.libraries.matrix.api.pusher.SetHttpPusherData
 import io.element.android.libraries.pushproviders.api.PushData
+import io.element.android.x.R
 import io.element.android.x.di.AppBindings
 import kotlinx.coroutines.runBlocking
 import okhttp3.Credentials
@@ -94,7 +95,7 @@ class PushbellPushService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(io.element.android.appconfig.PushbellConfig.APP_NAME)
             .setContentText("消息推送连接中")
             .setContentIntent(pendingIntent)
