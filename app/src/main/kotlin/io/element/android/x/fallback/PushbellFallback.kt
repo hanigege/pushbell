@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit
  *
  * 背景：墙内无 FCM，推送靠 ntfy 长连接（UnifiedPush），国产 ROM 会静默杀掉它，
  * 用户无从得知。本兜底每 30 分钟由系统叫醒一次（WorkManager 周期任务，
- * 已在华为默认电池设置下真机验证执行率），直连 homeserver 查未读通知，
+ * 已在默认电池设置下真机验证执行率），直连 homeserver 查未读通知，
  * 有新未读且近期没收到过推送时，弹一条汇总通知。
  *
  * 设计原则（方便跟官方升级）：

@@ -124,7 +124,7 @@ class DefaultNotificationChannels(
         // risk a cold-start ANR.
         val config = runBlocking {
             val initial = appPreferencesStore.getNotificationSoundChannelConfig()
-            // Pushbell: the bundled ElementDefault tone does not play on some Huawei
+            // Pushbell: the bundled ElementDefault tone does not play on some
             // devices (vibration only, verified on real hardware 2026-12-24), so
             // Pushbell defaults to the system tone. Convert an existing
             // ElementDefault choice once; the marker keeps a later manual
