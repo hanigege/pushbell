@@ -9,11 +9,11 @@
 package config
 
 object BuildTimeConfig {
-    val APPLICATION_ID: String = PushbellProperties.get("app.applicationId", "org.example.pushbell")
-    val APPLICATION_NAME: String = PushbellProperties.get("app.name", "Pushbell")
-    val METADATA_HOST_REVERSED: String? = APPLICATION_ID
+    val APPLICATION_ID: String get() = PushbellProperties.get("app.applicationId", "org.example.pushbell")
+    val APPLICATION_NAME: String get() = PushbellProperties.get("app.name", "Pushbell")
+    val METADATA_HOST_REVERSED: String? get() = APPLICATION_ID
     val OAUTH_CLIENT_URL_PATH: String? = "apps/android"
-    val URL_WEBSITE: String? = PushbellProperties.get("oauth.clientUri", "https://pushbell.example.org/")
+    val URL_WEBSITE: String? get() = PushbellProperties.get("oauth.clientUri", "https://pushbell.example.org/")
     val URL_LOGO: String? = null
     val URL_COPYRIGHT: String? = null
     val URL_ACCEPTABLE_USE: String? = null
@@ -44,8 +44,17 @@ object BuildTimeConfig {
  * Read at build-configuration time; edit that file, not this one.
  */
 object PushbellProperties {
-    private val values: Map<String, String> by lazy {
-        var dir: java.io.File? = java.io.File(System.getProperty("user.dir")).absoluteFile
+    // No caching: this class lives in the Gradle daemon, and the same daemon
+    // may configure several checkouts (e.g. a private variant and the public
+    // sample) back to back. Reading the files on every get() and locating
+    // them from the current working directory each time guarantees each
+    // checkout gets its own parameters (package id, version, ntfy account).
+    private fun load(): Map<String, String> {
+        // settings.gradle.kts records this checkout's root in a system
+        // property on every build; the daemon's user.dir does not change
+        // between builds, so it is only a fallback.
+        val root = System.getProperty("pushbell.properties.dir")
+        var dir: java.io.File? = java.io.File(root ?: System.getProperty("user.dir")).absoluteFile
         var file: java.io.File? = null
         while (dir != null && file == null) {
             val candidate = java.io.File(dir, "pushbell.properties")
@@ -58,8 +67,8 @@ object PushbellProperties {
         file?.parentFile?.resolve("pushbell.properties.local")
             ?.takeIf { it.isFile }
             ?.inputStream()?.use { props.load(it) }
-        props.stringPropertyNames().associateWith { props.getProperty(it).trim() }
+        return props.stringPropertyNames().associateWith { props.getProperty(it).trim() }
     }
 
-    fun get(key: String, default: String): String = values[key]?.takeIf { it.isNotEmpty() } ?: default
+    fun get(key: String, default: String): String = load()[key]?.takeIf { it.isNotEmpty() } ?: default
 }

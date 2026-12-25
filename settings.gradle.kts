@@ -233,3 +233,10 @@ includeProjects(File(rootDir, "services"), ":services")
 //        substitute(module("io.element.android:compound-android")).using(project(":compound"))
 //    }
 // }
+
+// Pushbell: track parameter files as configuration-cache inputs, so editing
+// pushbell.properties(.local) invalidates the cached configuration instead
+// of silently reusing stale package id / version / ntfy parameters.
+System.setProperty("pushbell.properties.dir", settingsDir.absolutePath)
+providers.fileContents(layout.rootDirectory.file("pushbell.properties")).asText.orNull
+providers.fileContents(layout.rootDirectory.file("pushbell.properties.local")).asText.orNull
