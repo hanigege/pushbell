@@ -121,6 +121,8 @@ android {
                 "login_redirect_scheme",
                 "$oAuthRedirectSchemeBase.debug",
             )
+            // Pushbell: launcher shortcut targetPackage must follow applicationId + suffix
+            resValue("string", "pushbell_application_id", "${BuildTimeConfig.APPLICATION_ID}.debug")
             applicationIdSuffix = ".debug"
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -132,6 +134,7 @@ android {
                 "login_redirect_scheme",
                 oAuthRedirectSchemeBase,
             )
+            resValue("string", "pushbell_application_id", BuildTimeConfig.APPLICATION_ID)
             signingConfig = signingConfigs.getByName("debug")
 
             optimization {
@@ -156,6 +159,7 @@ android {
                 "login_redirect_scheme",
                 "$oAuthRedirectSchemeBase.nightly",
             )
+            resValue("string", "pushbell_application_id", "${BuildTimeConfig.APPLICATION_ID}.nightly")
             matchingFallbacks += listOf("release")
             signingConfig = signingConfigs.getByName("nightly")
 
