@@ -18,6 +18,7 @@ Pushbell fixes this in two layers:
 - Built-in ntfy push subscription (preset, invisible) + 30-minute background fallback, as above.
 - For homeservers served by the built-in subscription, the upstream UnifiedPush distributor probe and registration are switched off entirely (one device keeps only one pusher on Synapse; the two would evict each other, and probing for an absent distributor only produces timeout errors). In Settings → Notifications the distributor entries are greyed out as "push is built in, no configuration needed" instead of offering settings that would not take effect.
 - Summary notifications are suppressed when a concrete message notification is already showing, including when it arrives late — no double notifications.
+- The fallback log is bounded: at most 64 KB and the newest 500 entries. Older entries rotate out automatically, a whole line at a time (never a half-cut line), and the status page reads only the tail. Logging is event-driven — keepalives write nothing — so the log does not grow over time.
 - Default message sound is the system default (the bundled Element tone does not play on some devices); existing Element-default choices are converted once on upgrade.
 - Deleted messages leave no trace: no reason required, no "message deleted" placeholder.
 - Recovery key is validated before submission in secure-backup restore.

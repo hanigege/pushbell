@@ -51,7 +51,11 @@ object PushbellFallback {
     private const val WORK_NAME = "pushbell-background-fallback"
     private const val PROBE_WORK_NAME = "pushbell-background-probe"
     private const val LOG_FILE = "pushbell-fallback-log.txt"
-    private const val MAX_LOG_BYTES = 64 * 1024
+    /** 单条事件限长（字符）：一条就是一行，防异常长消息撑爆日志。 */
+    private const val MAX_LOG_LINE_CHARS = 2000
+
+    /** 日志读写锁：兜底 worker、推送服务、延迟复查线程都会写，防并发截断互相覆盖。 */
+    private val logLock = Any()
 
     /** 与 UnifiedPush 接收器共用的 prefs 名/键（接收器侧为两行内联代码，改名须同步）。 */
     const val PREFS_NAME = "pushbell_fallback"
@@ -376,24 +380,65 @@ object PushbellFallback {
         manager.notify(NOTIFICATION_ID, notification)
     }
 
+    /**
+     * 写一条事件日志（事件驱动，keepalive 不写，写入频率不变）。有界管理：
+     * 文件上限 64KB、保留最新 500 条，超限按整行淘汰最旧记录（自动轮转，
+     * 不切半行），不会随时间无限增长。单条事件压成一行并限长。
+     */
     fun log(context: Context, event: String): String {
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-        val line = "$time $event"
-        runCatching {
-            val file = File(context.filesDir, LOG_FILE)
-            if (file.exists() && file.length() > MAX_LOG_BYTES) {
-                // 只保留后一半，避免无限增长。
-                val text = file.readText()
-                file.writeText(text.substring(text.length / 2))
+        val line = "$time ${event.replace('\n', ' ').replace('\r', ' ')}".take(MAX_LOG_LINE_CHARS)
+        synchronized(logLock) {
+            runCatching {
+                val file = File(context.filesDir, LOG_FILE)
+                file.appendText("$line\n")
+                trimLogFile(file)
             }
-            file.appendText("$line\n")
         }
         return line
     }
 
-    fun readLog(context: Context): String {
+    /** 状态页/分享只读尾部（最新 500 条、至多 64KB），不整文件读入。 */
+    fun readLog(context: Context): String = synchronized(logLock) {
         val file = File(context.filesDir, LOG_FILE)
-        return if (file.exists()) file.readText() else "(暂无记录)"
+        val lines = if (file.exists()) PushbellFallbackLogPolicy.trim(readLogTailLines(file)) else emptyList()
+        if (lines.isEmpty()) "(暂无记录)" else lines.joinToString("\n")
+    }
+
+    private fun trimLogFile(file: File) {
+        if (!file.exists()) return
+        val lines = readLogTailLines(file)
+        val kept = PushbellFallbackLogPolicy.trim(lines)
+        if (kept.size == lines.size && file.length() <= PushbellFallbackLogPolicy.MAX_BYTES) return
+        file.writeText(if (kept.isEmpty()) "" else kept.joinToString("\n", postfix = "\n"))
+    }
+
+    /**
+     * 只读文件尾部至多 MAX_BYTES 字节并拆成整行：从文件中间起读时丢弃
+     * 开头可能被切开的半行（起读点正好在行首则不丢）。
+     */
+    private fun readLogTailLines(file: File): List<String> {
+        val length = file.length()
+        if (length == 0L) return emptyList()
+        val toRead = minOf(length, PushbellFallbackLogPolicy.MAX_BYTES.toLong())
+        val start = length - toRead
+        val bytes = ByteArray(toRead.toInt())
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val startsAtLineStart = if (start == 0L) {
+                true
+            } else {
+                raf.seek(start - 1)
+                raf.read() == '\n'.code
+            }
+            raf.seek(start)
+            raf.readFully(bytes)
+            var text = String(bytes, Charsets.UTF_8)
+            if (!startsAtLineStart) {
+                // 丢弃被切开的半行；无换行说明整段是同一行的一部分，不留残行。
+                text = text.substringAfter('\n', "")
+            }
+            return text.split('\n').filter { it.isNotEmpty() }
+        }
     }
 }
 
@@ -402,6 +447,27 @@ object PushbellFallbackDecision {
     fun shouldNotify(unreadCount: Int, newestEventId: String?, lastNotifiedEventId: String?): Boolean {
         if (unreadCount <= 0 || newestEventId.isNullOrEmpty()) return false
         return newestEventId != lastNotifiedEventId
+    }
+}
+
+/**
+ * 日志有界策略（纯逻辑，便于单测）：双上限——文件至多 64KB、至多保留
+ * 最新 500 条；超限从最旧开始按整行淘汰，绝不切半行。最新一条永远保留
+ * （写入侧已限单行长度，正常不会单条超上限）。
+ */
+object PushbellFallbackLogPolicy {
+    const val MAX_BYTES = 64 * 1024
+    const val MAX_LINES = 500
+
+    fun trim(lines: List<String>, maxBytes: Int = MAX_BYTES, maxLines: Int = MAX_LINES): List<String> {
+        val kept = lines.filter { it.isNotEmpty() }.takeLast(maxLines)
+        var totalBytes = kept.sumOf { it.toByteArray(Charsets.UTF_8).size + 1 }
+        var drop = 0
+        while (kept.size - drop > 1 && totalBytes > maxBytes) {
+            totalBytes -= kept[drop].toByteArray(Charsets.UTF_8).size + 1
+            drop++
+        }
+        return kept.drop(drop)
     }
 }
 
