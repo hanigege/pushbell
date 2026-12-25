@@ -31,6 +31,13 @@ WorkManager 每 30 分钟醒一次直接查 homeserver 未读。周期任务没�
 - 开机与覆盖安装（BOOT_COMPLETED / MY_PACKAGE_REPLACED）自动拉起；
   30 分钟兜底 worker 也会顺手拉活。
 - 常驻通知「消息推送连接中」在部分机型降不下去，用户可长按隐藏该类通知，不影响推送。
+- 内置域名会话整条关闭上游 UnifiedPush 分发器探测与注册
+  （`DefaultPushService.ensurePusherIsRegistered`/`registerWith` 直接成功返回）：
+  只跳 pusher 注册不够，探测不存在的分发器会 30 秒超时弹通知错误。
+  设置 → 通知页对应入口置灰为「推送已内置，无需配置」，不留假入口；
+  非内置域名行为不变。
+- 通知小图标是透明底矢量剪影（`ic_notification.xml`）：该位置只用 alpha 通道，
+  彩色/灰度整图会被系统染成纯色块；兜底与常驻通知共用同一图标。
 
 ### 30 分钟兜底（PushbellFallback）
 
@@ -53,7 +60,8 @@ WorkManager 每 30 分钟醒一次直接查 homeserver 未读。周期任务没�
 
 ## 参数注入路径
 
-`pushbell.properties` → `plugins/.../BuildTimeConfig.kt` 的 `PushbellProperties`
+`pushbell.properties`（可被同目录 gitignored 的 `pushbell.properties.local` 按键覆盖，
+真实密码只放 `.local` 不入仓）→ `plugins/.../BuildTimeConfig.kt` 的 `PushbellProperties`
 （构建配置期读文件）→ `appconfig/build.gradle.kts` 注入 BuildConfig →
 运行时 `io.element.android.appconfig.PushbellConfig`。
 包名/App 名经 BuildTimeConfig 进入各模块；OAuth client URI 经 matrix api 的 BuildConfig。
@@ -66,11 +74,16 @@ WorkManager 每 30 分钟醒一次直接查 homeserver 未读。周期任务没�
    PushHandler、PushClientSecret、FetchPushForegroundServiceManager。
 3. `app/.../ElementXApplication.kt`：onCreate 调 PushbellFallback.schedule + PushbellPushService.start。
 4. `app/src/main/AndroidManifest.xml`：兜底状态 Activity、推送 Service、BootReceiver 与权限。
-5. `app/src/main/res/xml/shortcuts.xml` + `values/pushbell_strings.xml`：长按快捷方式
-   （targetPackage 须与你的包名 + `.debug` 一致，改包名时同步改这里）。
+5. `app/src/main/shortcuts.xml.template` + `values/pushbell_strings.xml`：长按快捷方式。
+   `shortcuts.xml` 由构建任务 `GenerateShortcutsTask` 按参数包名+构建后缀生成字面量
+   targetPackage（debug/release/nightly 各自正确）；静态快捷方式解析器不解析
+   targetPackage 的字符串资源引用，写 `@string/...` 会提示应用未安装，绝不能手写。
 6. `libraries/pushproviders/unifiedpush/.../VectorUnifiedPushMessagingReceiver.kt`：
    onMessage 写 `pushbell_fallback` prefs 的 `last_push_at`（与 PushbellFallback 常量保持一致）。
-7. `libraries/push/impl/.../DefaultPusherSubscriber.kt`：内置推送域名跳过上游注册。
+7. `libraries/push/impl/.../DefaultPusherSubscriber.kt`：内置推送域名跳过上游注册；
+   `DefaultPushService`：内置域名整条关闭上游分发器探测/注册（防 30 秒超时弹窗）；
+   `features/preferences/.../NotificationSettingsView.kt`：内置会话通知页入口置灰
+   「推送已内置」。
 8. `libraries/push/impl/.../notifications/channels/NotificationChannels.kt`：默认提示音系统默认迁移。
 9. `features/enterprise/impl-foss/.../DefaultEnterpriseService.kt`：allowlist 用 PushbellConfig。
 10. `features/login/impl/.../OnBoardingView.kt` + `res/values/pushbell.xml`：MAS 登录入口。
@@ -101,8 +114,8 @@ WorkManager 每 30 分钟醒一次直接查 homeserver 未读。周期任务没�
 - 共用 ntfy 服务器 keepalive 不要改大：官方 ntfy App 读超时 77 秒，改大会让它重连风暴；
   服务器 45 秒 keepalive 是后台唤醒主因，耗电占比实测与同类聊天软件相当，
   部分厂商可能仍按唤醒频率标红，那是厂商判定、非实际耗电。
-- debug 包与 release 包包名不同（.debug 后缀），快捷方式 targetPackage 按 debug 写；
-  出 release 包时同步改 shortcuts.xml。
+- debug/release/nightly 包名后缀不同，快捷方式 targetPackage 由构建任务按变体生成，
+  无需手改；改包名只改参数文件。
 
 ## 加密房具体通知（2026-12-25）
 
