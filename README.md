@@ -18,7 +18,7 @@ Pushbell fixes this in two layers:
 - Built-in ntfy push subscription (preset, invisible) + 30-minute background fallback, as above.
 - For homeservers served by the built-in subscription, upstream UnifiedPush registration is skipped (one device keeps only one pusher on Synapse; the two would evict each other).
 - Summary notifications are suppressed when a concrete message notification is already showing, including when it arrives late — no double notifications.
-- Default message sound is the system default (the bundled Element tone does not play on some Huawei devices); existing Element-default choices are converted once on upgrade.
+- Default message sound is the system default (the bundled Element tone does not play on some devices); existing Element-default choices are converted once on upgrade.
 - Deleted messages leave no trace: no reason required, no "message deleted" placeholder.
 - Recovery key is validated before submission in secure-backup restore.
 - Default homeserver preset and MAS login entry for your own server; account creation can be disabled.
