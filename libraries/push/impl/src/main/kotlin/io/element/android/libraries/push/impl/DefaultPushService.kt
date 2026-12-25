@@ -67,6 +67,9 @@ class DefaultPushService(
         pushProvider: PushProvider,
         distributor: Distributor,
     ): Result<Unit> {
+        if (matrixClient.sessionId.domainName in io.element.android.appconfig.PushbellConfig.BUILTIN_PUSH_DOMAINS) {
+            return Result.success(Unit)
+        }
         Timber.d("Registering with ${pushProvider.name}/${distributor.name}")
         val userPushStore = userPushStoreFactory.getOrCreate(matrixClient.sessionId)
         val currentPushProviderName = userPushStore.getPushProviderName()
@@ -89,6 +92,13 @@ class DefaultPushService(
     }
 
     override suspend fun ensurePusherIsRegistered(matrixClient: MatrixClient): Result<Unit> {
+        // Pushbell builtin push: sessions on builtin domains are served by the
+        // in-app subscription; never probe/register an upstream UnifiedPush
+        // distributor (it would time out when no distributor app is present
+        // and surface a bogus registration error).
+        if (matrixClient.sessionId.domainName in io.element.android.appconfig.PushbellConfig.BUILTIN_PUSH_DOMAINS) {
+            return Result.success(Unit)
+        }
         val verificationStatus = matrixClient.sessionVerificationService.sessionVerifiedStatus.first()
         if (verificationStatus != SessionVerifiedStatus.Verified) {
             return Result.failure<Unit>(PusherRegistrationFailure.AccountNotVerified())

@@ -170,7 +170,11 @@ private fun NotificationSettingsContentView(
         //     switchAlignment = Alignment.Top,
         //     onCheckedChange = onCallsNotificationsChanged
         // )
-        TroubleshootCategory(onTroubleshootNotificationsClick = onTroubleshootNotificationsClick)
+        if (state.isBuiltinPush) {
+            BuiltinPushCategory()
+        } else {
+            TroubleshootCategory(onTroubleshootNotificationsClick = onTroubleshootNotificationsClick)
+        }
         if (state.showAdvancedSettings) {
             AdvancedSettingsCategory(state = state)
         }
@@ -282,6 +286,22 @@ private fun ActivityCategory(
             subtitle = stringResource(R.string.screen_notification_settings_show_all_activity_subtitle),
             isChecked = showAllActivityInRoomList,
             onCheckedChange = onShowAllActivityInRoomListChange,
+        )
+    }
+}
+
+@Composable
+private fun BuiltinPushCategory() {
+    PreferenceCategory(title = "推送") {
+        ListItem(
+            content = {
+                Text("推送已内置")
+            },
+            supportingContent = {
+                Text("无需配置 UnifiedPush，登录即可接收通知")
+            },
+            enabled = false,
+            onClick = null,
         )
     }
 }

@@ -322,6 +322,7 @@ class NotificationSettingsPresenter(
             pendingMessageSoundPickerLaunch = pendingMessageSoundPickerLaunch,
             pendingCallRingtonePickerLaunch = pendingCallRingtonePickerLaunch,
             showAllActivityInRoomList = showAllActivityInRoomList,
+            isBuiltinPush = matrixClient.sessionId.domainName in io.element.android.appconfig.PushbellConfig.BUILTIN_PUSH_DOMAINS,
             eventSink = ::handleEvent,
         )
     }
