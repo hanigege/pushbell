@@ -25,6 +25,9 @@ import io.element.android.libraries.featureflag.api.FeatureFlagService
 import io.element.android.libraries.matrix.api.platform.InitPlatformService
 import io.element.android.libraries.matrix.api.tracing.TracingService
 import io.element.android.libraries.preferences.api.store.AppPreferencesStore
+import io.element.android.libraries.push.api.push.FetchPushForegroundServiceManager
+import io.element.android.libraries.pushproviders.api.PushHandler
+import io.element.android.libraries.pushstore.api.clientsecret.PushClientSecret
 import io.element.android.libraries.matrix.api.MatrixClientProvider
 import io.element.android.libraries.sessionstorage.api.SessionStore
 import io.element.android.services.appnavstate.api.AppForegroundStateService
@@ -52,6 +55,15 @@ interface AppBindings {
 
     /** For the Pushbell background-sync fallback. See docs/PUSHBELL.md. */
     fun appForegroundStateService(): AppForegroundStateService
+
+    /** For the Pushbell built-in push: trigger upstream fetch/decrypt on push arrival. */
+    fun pushHandler(): PushHandler
+
+    /** For the Pushbell built-in push: map the push topic's session to a client secret. */
+    fun pushClientSecret(): PushClientSecret
+
+    /** For the Pushbell built-in push: keep the device awake while the fetch work runs. */
+    fun fetchPushForegroundServiceManager(): FetchPushForegroundServiceManager
 
     fun migrationEntryPoint(): MigrationEntryPoint
 

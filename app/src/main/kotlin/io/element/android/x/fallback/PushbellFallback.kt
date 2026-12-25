@@ -40,9 +40,11 @@ import java.util.concurrent.TimeUnit
  *
  * 设计原则（方便跟官方升级）：
  * - 全部逻辑在本包内，上游文件只留最小触点，清单见 docs/PUSHBELL.md。
- * - 不打开 Rust SDK 加密库、不走 sliding sync，只用标准 Matrix CS API
+ * - 本兜底不打开 Rust SDK 加密库、不走 sliding sync，只用标准 Matrix CS API
  *   `GET /_matrix/client/v3/notifications`（自带 push rules 过滤）+ 现有 SessionStore。
- * - 汇总通知而非逐条：加密房间内容不在后台解密，只报数量。
+ * - 具体通知走另一条路：内置推送到达时触发上游 PushHandler 拉取解密
+ *   （见 PushbellPushService.triggerNativeNotification，加密房正文由此而来）；
+ *   本兜底只在具体通知超时未到时发汇总（未加密房带正文），具体一到就撤，不双挂。
  */
 object PushbellFallback {
     private const val WORK_NAME = "pushbell-background-fallback"
@@ -78,7 +80,7 @@ object PushbellFallback {
     /** 一轮检查。返回结果摘要（同时写日志，供状态页查看）。 */
     @Volatile private var lastCheckAt = 0L
 
-    fun checkOnce(context: Context, force: Boolean = false): String {
+    fun checkOnce(context: Context, force: Boolean = false, nativeWaitMs: Long = 5_000L): String {
         val nowMs = System.currentTimeMillis()
         if (nowMs - lastCheckAt < 15_000L) return "skip: checked just now"
         lastCheckAt = nowMs
@@ -163,14 +165,17 @@ object PushbellFallback {
             .apply()
 
         // 具体消息通知已在通知栏时汇总冗余（双占双响）：撤掉汇总不发。
-        // 推送触发时具体通知可能晚几秒到，最多等 5 秒再决定；兜底查到未读
+        // 推送触发时具体通知可能晚到，下面按 nativeWaitMs 等待再决定；兜底查到未读
         // 且无具体通知时才发汇总。全部已读也撤汇总。
         if (totalUnread == 0 || hasNativeMessageNotification(context)) {
             cancelSummary(context)
             return log(context, "ok: unread=$totalUnread newest=$newestEventId (summary suppressed)")
         }
         return if (shouldNotify) {
-            repeat(5) {
+            // 推送触发时原生拉取解密需要时间（nativeWaitMs 由调用方给，推送路径 20 秒）：
+            // 等满还没具体通知才发汇总，避免汇总先响、具体后到双挂。
+            val deadline = System.currentTimeMillis() + nativeWaitMs
+            while (System.currentTimeMillis() < deadline) {
                 if (hasNativeMessageNotification(context)) {
                     cancelSummary(context)
                     return log(context, "ok: unread=$totalUnread newest=$newestEventId (native arrived)")

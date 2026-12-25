@@ -23,8 +23,11 @@ WorkManager 每 30 分钟醒一次直接查 homeserver 未读。周期任务没�
   `<ntfy.httpBase>/_matrix/push/v1/notify`，`pushkey` 必须是完整主题 URL
   `<ntfy.httpBase>/<topic>?up=1`——裸主题会被网关 rejected，Synapse 随即删 pusher。
 - 注册后回读 `/pushers` 验证，并清理本设备残留的上游 pusher（防双推）。
-- 注册节流 6 小时一次；心跳 ping 4 分钟；断线指数退避重连（5 秒→300 秒）。
-- 收到推送即触发一次未读检查（force），汇总通知即时弹出并按事件 ID 去重。
+- 注册节流 6 小时一次（defaultPayload 带 cs 后节流键换 v2，升级强制重注册一次）；
+  心跳 ping 4 分钟；断线指数退避重连（5 秒→300 秒）。
+- 收到推送先触发上游 PushHandler 原生拉取解密发具体通知（加密房也在内，见下节），
+  汇总只做超时兜底：推送路径等具体通知 20 秒，等满未到才发汇总/未加密正文，
+  具体晚到由 15/45 秒延迟复查自动撤汇总，不双挂。
 - 开机与覆盖安装（BOOT_COMPLETED / MY_PACKAGE_REPLACED）自动拉起；
   30 分钟兜底 worker 也会顺手拉活。
 - 常驻通知「消息推送连接中」在部分机型降不下去，用户可长按隐藏该类通知，不影响推送。
@@ -59,7 +62,8 @@ WorkManager 每 30 分钟醒一次直接查 homeserver 未读。周期任务没�
 ## 上游触点清单（合并冲突时逐项核对）
 
 1. `app/.../fallback/` 全部新文件（PushbellFallback / PushbellPushService / 状态页 / 测试）。
-2. `app/.../di/AppBindings.kt`：暴露 SessionStore、AppForegroundStateService、MatrixClientProvider。
+2. `app/.../di/AppBindings.kt`：暴露 SessionStore、AppForegroundStateService、MatrixClientProvider、
+   PushHandler、PushClientSecret、FetchPushForegroundServiceManager。
 3. `app/.../ElementXApplication.kt`：onCreate 调 PushbellFallback.schedule + PushbellPushService.start。
 4. `app/src/main/AndroidManifest.xml`：兜底状态 Activity、推送 Service、BootReceiver 与权限。
 5. `app/src/main/res/xml/shortcuts.xml` + `values/pushbell_strings.xml`：长按快捷方式
@@ -99,3 +103,23 @@ WorkManager 每 30 分钟醒一次直接查 homeserver 未读。周期任务没�
   部分厂商可能仍按唤醒频率标红，那是厂商判定、非实际耗电。
 - debug 包与 release 包包名不同（.debug 后缀），快捷方式 targetPackage 按 debug 写；
   出 release 包时同步改 shortcuts.xml。
+
+## 加密房具体通知（2026-12-25）
+
+- 背景：用 `/notifications` 正文只能显示未加密房内容，加密房该接口无正文、只剩汇总。
+  加密房具体通知只能走上游原生链路：推送到达后本地拉取事件解密。
+- 触发路径：内置 WS `onMessage` 解析信封 `message` 字段里的 Matrix notification
+  （`event_id`/`room_id`/`counts.unread`；2026-12-25 用一次性测试主题实测 ntfy Matrix
+  网关原样转发整个 notification，含 `devices[].data`）→ 构造 `PushData` 调上游
+  `PushHandler.handle`（经 AppBindings 暴露 PushHandler/PushClientSecret/
+  FetchPushForegroundServiceManager）→ DefaultPushHandler 按 clientSecret 定会话、
+  排 WorkManager（SyncPendingNotifications）拉取解密发具体通知，与 UnifiedPush 接收器同链。
+  触发前先拉起 fetch 前台服务保唤醒（与上游接收器一致），handler 没排上或抛错立即停。
+- clientSecret：主题本身按会话生成，收到即知会话，本地 `getSecretForUser` 现建/复用
+  并落 DataStore，handler 反查必中，不依赖网关回传；注册 `defaultPayload` 仍带
+  `{"format":"event_id_only","cs":secret}` 与上游 DefaultPusherSubscriber 同形
+  （format 保留，正文不进推送主题）。
+- 耗电：只在推送到达时触发一次原生拉取，不常驻同步；长连接心跳/注册节流不变。
+- 验收：覆盖安装不打开，加密房发消息应收到带发送者+正文的具体通知且无汇总双挂、
+  有铃声；状态页日志有 `native push triggered handled=true` 与
+  `summary suppressed`/`native arrived`；未加密房同样具体通知；连发多条逐条响。

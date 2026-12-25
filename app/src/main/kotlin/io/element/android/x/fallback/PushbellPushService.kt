@@ -19,8 +19,12 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.element.android.libraries.architecture.bindings
+import io.element.android.libraries.matrix.api.core.EventId
+import io.element.android.libraries.matrix.api.core.RoomId
+import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.libraries.matrix.api.core.UserId
 import io.element.android.libraries.matrix.api.pusher.SetHttpPusherData
+import io.element.android.libraries.pushproviders.api.PushData
 import io.element.android.x.di.AppBindings
 import kotlinx.coroutines.runBlocking
 import okhttp3.Credentials
@@ -42,7 +46,8 @@ import kotlin.concurrent.thread
  * - 服务器地址与公用账号预置封装，不出现在任何界面/日志里。
  * - 登录自家 homeserver 后自动生成专属主题、自动向 homeserver 注册 pusher
  *   （data.url 直达主题，不经外部 UnifiedPush 网关）、自动长连接订阅。
- * - 收到推送即触发一次未读检查并弹汇总通知；长连接被系统杀掉时，
+ * - 收到推送即触发上游原生拉取解密发具体通知（加密房也在内），汇总只做超时兜底；
+ *   长连接被系统杀掉时，
  *   PushbellFallback 的 30 分钟周期检查兜底，并顺带把本服务拉起来。
  * - 非自家 homeserver 不启用本服务，只有周期兜底。
  */
@@ -133,8 +138,10 @@ class PushbellPushService : Service() {
             for ((session, config) in sessions) {
                 runCatching {
                     val topic = topicFor(session.userId)
+                    val pushUserId = session.userId
                     val regPrefs = getSharedPreferences(PushbellFallback.PREFS_NAME, Context.MODE_PRIVATE)
-                    val regKey = "pusher_registered_at_" + session.userId.hashCode()
+                    // v2：defaultPayload 带 cs 后换键，升级后强制重注册一次让新 payload 生效，之后恢复 6 小时节流。
+                    val regKey = "pusher_registered_at_v2_" + session.userId.hashCode()
                     if (System.currentTimeMillis() - regPrefs.getLong(regKey, 0L) > 6 * 60 * 60 * 1000L) {
                         runCatching { registerPusher(session.userId, config, topic) }
                             .onSuccess { regPrefs.edit().putLong(regKey, System.currentTimeMillis()).apply() }
@@ -156,14 +163,34 @@ class PushbellPushService : Service() {
                         override fun onMessage(webSocket: WebSocket, text: String) {
                             // 服务端 keepalive 约 45 秒一条，快速跳过不做 JSON 解析（耗电）。
                             if (text.contains("\"event\":\"keepalive\"")) return
-                            val event = runCatching { JSONObject(text).optString("event") }.getOrNull()
-                            if (event == "message") {
-                                getSharedPreferences(PushbellFallback.PREFS_NAME, MODE_PRIVATE)
-                                    .edit()
-                                    .putLong(PushbellFallback.KEY_LAST_PUSH_AT, System.currentTimeMillis())
-                                    .apply()
-                                thread(name = "pushbell-push-check") {
-                                    runCatching { PushbellFallback.checkOnce(this@PushbellPushService, force = true) }
+                            val envelope = runCatching { JSONObject(text) }.getOrNull() ?: return
+                            if (envelope.optString("event") != "message") return
+                            getSharedPreferences(PushbellFallback.PREFS_NAME, MODE_PRIVATE)
+                                .edit()
+                                .putLong(PushbellFallback.KEY_LAST_PUSH_AT, System.currentTimeMillis())
+                                .apply()
+                            // 信封 message 字段是网关转发的 Matrix notification JSON 字符串
+                            // （event_id/room_id/counts，2026-12-25 实测网关原样转发）。
+                            val payload = PushbellPushPayload.parse(envelope.optString("message"))
+                            thread(name = "pushbell-push-check") {
+                                // 先触发上游原生拉取解密发具体通知（加密房正文只能这么来，
+                                // /notifications 对加密房无正文）；只在推送到达时触发，不常驻同步。
+                                if (payload != null) {
+                                    runCatching { triggerNativeNotification(pushUserId, payload) }
+                                        .onFailure {
+                                            PushbellFallback.log(
+                                                this@PushbellPushService,
+                                                "native push trigger failed: ${it.message}",
+                                            )
+                                        }
+                                }
+                                // 汇总兜底：具体通知超时未到才发（checkOnce 内等待+延迟撤汇总）。
+                                runCatching {
+                                    PushbellFallback.checkOnce(
+                                        this@PushbellPushService,
+                                        force = true,
+                                        nativeWaitMs = if (payload != null) 20_000L else 5_000L,
+                                    )
                                 }
                             }
                         }
@@ -196,6 +223,42 @@ class PushbellPushService : Service() {
         }
     }
 
+    /**
+     * 把内置推送交给上游 PushHandler：与 UnifiedPush 接收器同一条链路，
+     * handler 按 clientSecret 定会话、排 WorkManager 拉取事件并解密发具体通知。
+     *
+     * clientSecret 不依赖网关回传：主题本身按会话生成，收到即知是哪个会话，
+     * 本地 getSecretForUser 现建/复用并落盘，handler 反查必中。注册时 payload
+     * 仍带 cs 与上游一致（见 registerPusher）。
+     */
+    private fun triggerNativeNotification(userId: String, payload: PushbellPushPayload) {
+        val bindings = bindings<AppBindings>()
+        // 与上游接收器一致：先拉起 fetch 前台服务保唤醒，handler 排的
+        // WorkManager 拉取完会自己停；没排上（通知被关/会话对不上）立刻停不耗电。
+        bindings.fetchPushForegroundServiceManager().start()
+        val handled = try {
+            runBlocking {
+                val secret = bindings.pushClientSecret().getSecretForUser(SessionId(userId))
+                bindings.pushHandler().handle(
+                    pushData = PushData(
+                        eventId = EventId(payload.eventId),
+                        roomId = RoomId(payload.roomId),
+                        unread = payload.unread,
+                        clientSecret = secret,
+                    ),
+                    providerInfo = "Pushbell built-in push",
+                )
+            }
+        } catch (e: Exception) {
+            runBlocking { bindings.fetchPushForegroundServiceManager().stop() }
+            throw e
+        }
+        if (!handled) {
+            runBlocking { bindings.fetchPushForegroundServiceManager().stop() }
+        }
+        PushbellFallback.log(this, "native push triggered handled=$handled")
+    }
+
     private fun sleepQuietly(ms: Long) {
         runCatching { Thread.sleep(ms) }
     }
@@ -218,6 +281,11 @@ class PushbellPushService : Service() {
         // pushkey 必须是完整主题 URL（baseUrl/主题?up=1），只给主题名会被网关 rejected，
         // Synapse 收到 rejected 会直接删掉这条 pusher。
         val endpoint = config.httpBase + "/_matrix/push/v1/notify"
+        // defaultPayload 与上游 DefaultPusherSubscriber 同形带 cs，另保留
+        // format=event_id_only 不把正文发到推送主题（加密房正文靠本地拉取解密）。
+        val secret = runBlocking {
+            bindings<AppBindings>().pushClientSecret().getSecretForUser(SessionId(userId))
+        }
         val result = runBlocking {
             val client = bindings<AppBindings>().matrixClientProvider()
                 .getOrRestore(UserId(userId)).getOrThrow()
@@ -230,7 +298,7 @@ class PushbellPushService : Service() {
                     deviceDisplayName = "MyDevice",
                     profileTag = null,
                     lang = "en",
-                    defaultPayload = "{\"format\":\"event_id_only\"}",
+                    defaultPayload = JSONObject().put("format", "event_id_only").put("cs", secret).toString(),
                     append = false,
                 ),
             )
@@ -311,6 +379,26 @@ class PushbellPushService : Service() {
             }.onFailure {
                 PushbellFallback.log(context, "push service start failed: ${it.message}")
             }
+        }
+    }
+}
+
+/** 内置推送消息体解析：网关转发的 notification 里取 event/room/unread。 */
+internal data class PushbellPushPayload(
+    val eventId: String,
+    val roomId: String,
+    val unread: Int?,
+) {
+    companion object {
+        fun parse(message: String?): PushbellPushPayload? {
+            if (message.isNullOrBlank()) return null
+            val root = runCatching { JSONObject(message) }.getOrNull() ?: return null
+            val notification = root.optJSONObject("notification") ?: root
+            val eventId = notification.optString("event_id").takeIf { it.isNotBlank() } ?: return null
+            val roomId = notification.optString("room_id").takeIf { it.isNotBlank() } ?: return null
+            val counts = notification.optJSONObject("counts")
+            val unread = if (counts != null && counts.has("unread")) counts.optInt("unread") else null
+            return PushbellPushPayload(eventId = eventId, roomId = roomId, unread = unread)
         }
     }
 }
