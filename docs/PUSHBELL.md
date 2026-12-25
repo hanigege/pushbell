@@ -1,0 +1,101 @@
+# Pushbell 机制与维护说明
+
+Pushbell = Element X Android + 内置推送订阅 + 30 分钟后台同步兜底 + 少量白牌定制。
+参数唯一源头是仓库根目录 `pushbell.properties`，本文只讲机制、触点、跟版与验收。
+
+## 为什么需要兜底
+
+无 Google 服务/FCM 不可达时，Element X 靠 UnifiedPush 外部推送 App（如 ntfy）长连接唤醒。
+外部 App 被厂商省电杀掉后长连接不重连，通知静默丢失，服务端一切正常也救不了。
+Pushbell 把订阅内置进 App 本体（前台服务长连接），再加一层与长连接无关的周期兜底：
+WorkManager 每 30 分钟醒一次直接查 homeserver 未读。周期任务没有常驻进程可杀，
+实测在华为默认电池设置下间隔中位约 31 分钟、最大 37 分钟、耗电可忽略。
+强行停止 App 仍会停一切周期任务，这是 Android 的硬限制。
+
+## 机制
+
+### 内置推送订阅（PushbellPushService）
+
+- 前台服务（specialUse）维持 OkHttp WebSocket 订阅自家 ntfy 主题，
+  主题为 `up` + 24 位随机字符，持久化在本机，不进界面/日志。
+- homeserver 域名命中 `push.builtinDomains` 才启用；其余服务器只有兜底。
+- pusher 注册走 SDK（自动刷新 MAS 令牌），`url` 必须是 ntfy 的 Matrix 网关路径
+  `<ntfy.httpBase>/_matrix/push/v1/notify`，`pushkey` 必须是完整主题 URL
+  `<ntfy.httpBase>/<topic>?up=1`——裸主题会被网关 rejected，Synapse 随即删 pusher。
+- 注册后回读 `/pushers` 验证，并清理本设备残留的上游 pusher（防双推）。
+- 注册节流 6 小时一次；心跳 ping 4 分钟；断线指数退避重连（5 秒→300 秒）。
+- 收到推送即触发一次未读检查（force），汇总通知即时弹出并按事件 ID 去重。
+- 开机与覆盖安装（BOOT_COMPLETED / MY_PACKAGE_REPLACED）自动拉起；
+  30 分钟兜底 worker 也会顺手拉活。
+- 常驻通知「消息推送连接中」在部分华为机型降不下去，用户可长按隐藏该类通知，不影响推送。
+
+### 30 分钟兜底（PushbellFallback）
+
+- WorkManager 周期任务 30 分钟；前台时跳过；40 分钟内收到过推送跳过；15 秒内重复检查去重。
+- 不开加密数据库、不走 sliding sync、不解密加密房：用 SessionStore 的会话调
+  `GET /_matrix/client/v3/notifications?limit=50`（服务端已按推送规则过滤）。
+- 401 时经 SDK 发轻量请求（getProfile）触发 refresh token 换新令牌，轮询 SessionStore
+  等新令牌后重试一次。仅 getOrRestore 不会刷新令牌（实测连串 401）。
+- 汇总通知文案「未读消息 N 条」；每次撤旧发新、高优先级带默认声音（同 ID 静默更新在华为不重响）。
+- 通知栏已有具体消息通知时抑制汇总；发出前等 5 秒，发出后再延迟复查两次
+  （15 秒、再过 45 秒），具体通知晚到自动撤汇总，防双挂。
+- 全部已读撤汇总并清去重标记。日志有界（64KB 截断），长按图标「兜底状态」可看/分享，
+  日志不含 ntfy 地址、账号、主题。
+
+### 提示音
+
+默认消息提示音为系统默认：Element 内置音在部分华为机型放不出来（只震不响），
+且汇总通知的系统铃声会把这个问题盖住——去重类改动验收必须含铃声实测。
+存量 Element 默认选择升级时一次性自动转系统默认（marker 防反复改）。
+
+## 参数注入路径
+
+`pushbell.properties` → `plugins/.../BuildTimeConfig.kt` 的 `PushbellProperties`
+（构建配置期读文件）→ `appconfig/build.gradle.kts` 注入 BuildConfig →
+运行时 `io.element.android.appconfig.PushbellConfig`。
+包名/App 名经 BuildTimeConfig 进入各模块；OAuth client URI 经 matrix api 的 BuildConfig。
+不要在代码里写死域名、账号、密码。
+
+## 上游触点清单（合并冲突时逐项核对）
+
+1. `app/.../fallback/` 全部新文件（PushbellFallback / PushbellPushService / 状态页 / 测试）。
+2. `app/.../di/AppBindings.kt`：暴露 SessionStore、AppForegroundStateService、MatrixClientProvider。
+3. `app/.../ElementXApplication.kt`：onCreate 调 PushbellFallback.schedule + PushbellPushService.start。
+4. `app/src/main/AndroidManifest.xml`：兜底状态 Activity、推送 Service、BootReceiver 与权限。
+5. `app/src/main/res/xml/shortcuts.xml` + `values/pushbell_strings.xml`：长按快捷方式
+   （targetPackage 须与你的包名 + `.debug` 一致，改包名时同步改这里）。
+6. `libraries/pushproviders/unifiedpush/.../VectorUnifiedPushMessagingReceiver.kt`：
+   onMessage 写 `pushbell_fallback` prefs 的 `last_push_at`（与 PushbellFallback 常量保持一致）。
+7. `libraries/push/impl/.../DefaultPusherSubscriber.kt`：内置推送域名跳过上游注册。
+8. `libraries/push/impl/.../notifications/channels/NotificationChannels.kt`：默认提示音系统默认迁移。
+9. `features/enterprise/impl-foss/.../DefaultEnterpriseService.kt`：allowlist 用 PushbellConfig。
+10. `features/login/impl/.../OnBoardingView.kt` + `res/values/pushbell.xml`：MAS 登录入口。
+11. `libraries/matrix/api/.../OAuthConfig.kt`：CLIENT_URI 来自配置。
+12. `appconfig/`：PushbellConfig、ApplicationConfig 名称、OnBoardingConfig 注册开关。
+13. `plugins/.../BuildTimeConfig.kt`：PushbellProperties 与包名/App 名来源。
+14. 删消息不留痕：`features/messages/impl/.../PushbellTimelineFilter.kt` + TimelineItemsFactory 触点。
+15. 恢复密钥预校验：`features/securebackup/impl/.../enter/` 与
+    `libraries/matrix/impl/.../SecretStorageKeyValidation.kt` 及 EncryptionService 接口触点。
+16. 品牌：图标 `pushbell_*`、PushbellLogoAtom、PushbellColors、登录页文案。
+17. `app/build.gradle.kts`：版本后缀/偏移读配置、ARM 双包 splits、workmanager 依赖。
+
+## 跟版流程
+
+1. `git fetch upstream --tags`，新分支 merge 最新稳定 tag。
+2. 冲突按触点清单保留 Pushbell 行为、吸收上游新签名。
+3. 递增 `pushbell.properties` 的 versionSuffix/versionCodeOffset。
+4. 构建（JDK 21；低内存限堆 `-Xmx2500m --max-workers=2`；禁用 `--no-configuration-cache`）。
+5. 跑兜底决策单测与相关回归测试。
+6. 真机验收（见 README 清单）：覆盖不打开、令牌过期、铃声、不双挂、兜底、耗电、过夜。
+7. 发布前换自己的签名钥匙（见 README 签名警告）。
+
+## 已知边界
+
+- 兜底是「约半小时内知道」，不是即时；即时靠内置长连接。
+- 强行停止 App 后一切提醒停摆，直到用户重新打开。
+- ntfy 公用账号密码在 APK 内可提取，只能用低权限专用账号（见 README 警告）。
+- 共用 ntfy 服务器 keepalive 不要改大：官方 ntfy App 读超时 77 秒，改大会让它重连风暴；
+  服务器 45 秒 keepalive 是后台唤醒主因，耗电占比实测与同类聊天软件相当，
+  华为可能仍按唤醒频率标红，那是厂商判定、非实际耗电。
+- debug 包与 release 包包名不同（.debug 后缀），快捷方式 targetPackage 按 debug 写；
+  出 release 包时同步改 shortcuts.xml。

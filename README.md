@@ -1,111 +1,80 @@
-[![Latest build](https://github.com/element-hq/element-x-android/actions/workflows/build.yml/badge.svg?query=branch%3Adevelop)](https://github.com/element-hq/element-x-android/actions/workflows/build.yml?query=branch%3Adevelop)
-[![codecov](https://codecov.io/github/element-hq/element-x-android/branch/develop/graph/badge.svg?token=ecwvia7amV)](https://codecov.io/github/element-hq/element-x-android)
-[![Element X Android Matrix room #element-x-android:matrix.org](https://img.shields.io/matrix/element-x-android:matrix.org.svg?label=%23element-x-android:matrix.org&logo=matrix&server_fqdn=matrix.org)](https://matrix.to/#/#element-x-android:matrix.org)
-[![Localazy](https://img.shields.io/endpoint?url=https%3A%2F%2Fconnect.localazy.com%2Fstatus%2Felement%2Fdata%3Fcontent%3Dall%26title%3Dlocalazy%26logo%3Dtrue)](https://localazy.com/p/element)
+# Pushbell
 
-# Element X Android
+Pushbell is a white-label Android Matrix client based on [Element X Android](https://github.com/element-hq/element-x-android), built for people who run their own Matrix homeserver and want reliable push notifications **without Google FCM and without asking users to install a separate push app**.
 
-Element X Android is the next-generation [Matrix](https://matrix.org/) client provided by [Element](https://element.io/).
+中文说明见 [README.zh-CN.md](README.zh-CN.md)。
 
-Compared to the previous-generation [Element Classic](https://github.com/element-hq/element-android), the application is a total rewrite, using the [Matrix Rust SDK](https://github.com/matrix-org/matrix-rust-sdk) underneath and targeting devices running Android 7+. The UI layer is written using [Jetpack Compose](https://developer.android.com/jetpack/compose), and the navigation is managed using [Appyx](https://github.com/bumble-tech/appyx).
+## Why
 
-[<img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80">](https://play.google.com/store/apps/details?id=io.element.android.x)[<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" alt="Get it on F-Droid" height="80">](https://f-droid.org/packages/io.element.android.x)
+On phones without Google services (or where FCM is unreachable), Element X relies on UnifiedPush with an external distributor app such as ntfy. If that distributor is killed by aggressive OEM battery management, notifications silently stop — users simply never hear about new messages.
 
-## Table of contents
+Pushbell fixes this in two layers:
 
-<!--- TOC -->
+1. **Built-in push subscription** — the app itself keeps a long-lived WebSocket subscription to your ntfy server. Your homeserver, ntfy address and a dedicated low-privilege public account are preset at build time and invisible to users. Install, log in, done — no ntfy app, no configuration.
+2. **30-minute background-sync fallback** — every 30 minutes the app wakes briefly via WorkManager, asks the homeserver for unread notifications, and posts a summary ("Unread messages: N") if there is anything new. Even if the long connection is killed, users learn about messages within about half an hour instead of never. The fallback also revives the push service.
 
-* [Screenshots](#screenshots)
-* [Translations](#translations)
-* [Rust SDK](#rust-sdk)
-* [Status](#status)
-* [Minimum SDK version](#minimum-sdk-version)
-* [Contributing](#contributing)
-* [Build instructions](#build-instructions)
-* [Support](#support)
-* [Copyright and License](#copyright-and-license)
+## Differences from official Element X
 
-<!--- END -->
+- Built-in ntfy push subscription (preset, invisible) + 30-minute background fallback, as above.
+- For homeservers served by the built-in subscription, upstream UnifiedPush registration is skipped (one device keeps only one pusher on Synapse; the two would evict each other).
+- Summary notifications are suppressed when a concrete message notification is already showing, including when it arrives late — no double notifications.
+- Default message sound is the system default (the bundled Element tone does not play on some Huawei devices); existing Element-default choices are converted once on upgrade.
+- Deleted messages leave no trace: no reason required, no "message deleted" placeholder.
+- Recovery key is validated before submission in secure-backup restore.
+- Default homeserver preset and MAS login entry for your own server; account creation can be disabled.
+- Own app name, package name, icon and colours — coexists with official Element X.
+- ARM64 + ARMv7 APK splits.
 
-## Screenshots
+Everything else is upstream Element X. Upstream history is preserved in this repo so new Element X releases can be merged.
 
-Here are some screenshots of the application:
+## Make it yours: one config file
 
-<!--
-Commands run before taking the screenshots:
-adb shell settings put system time_12_24 24
-adb shell am broadcast -a com.android.systemui.demo -e command enter
-adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1337
-adb shell am broadcast -a com.android.systemui.demo -e command network -e mobile show -e level 4
-adb shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4
-adb shell am broadcast -a com.android.systemui.demo -e command notifications -e visible false
-adb shell am broadcast -a com.android.systemui.demo -e command battery -e plugged false -e level 100
+All parameters live in **[`pushbell.properties`](pushbell.properties)** in the repo root — app name, package name, version suffix, homeserver domain/URL, OAuth client URI, ntfy addresses, the dedicated public account, and the list of domains served by built-in push. Each entry is commented in English and Chinese. Edit that file, rebuild, done. No other file needs changing.
 
-And to exit demo mode:
-adb shell am broadcast -a com.android.systemui.demo -e command exit
--->
+> ⚠️ **Security warning:** `ntfy.password` is embedded in the APK and anyone who downloads it can extract it. Use a dedicated, low-privilege public account that can only publish/subscribe to `up*` topics on your ntfy server. Never put an admin password there. Your ntfy server must be reachable by phones over a long-lived WebSocket; behind Cloudflare keep it grey-cloud (direct), orange-cloud breaks long connections. Anonymous publish to `up*` must be allowed (write-only) or the Matrix push gateway cannot deliver.
 
-|<img src="./docs/images-lfs/screen_1_light.png" width="280" />|<img src="./docs/images-lfs/screen_2_light.png" width="280" />|<img src="./docs/images-lfs/screen_3_light.png" width="280" />|<img src="./docs/images-lfs/screen_4_light.png" width="280" />|
-|-|-|-|-|
-|<img src="./docs/images-lfs/screen_1_dark.png" width="280" />|<img src="./docs/images-lfs/screen_2_dark.png" width="280" />|<img src="./docs/images-lfs/screen_3_dark.png" width="280" />|<img src="./docs/images-lfs/screen_4_dark.png" width="280" />|
+## Build
 
-## Translations
+Requirements: JDK 21, Android SDK (`platforms;android-37.1`, `build-tools;37.0.0` for the current baseline).
 
-Element X Android supports many languages. You can help us to translate the app in your language by joining our [Localazy project](https://localazy.com/p/element). You can also help us to improve the existing translations.
+```bash
+export ANDROID_HOME=~/android-sdk
+./gradlew :app:assembleFdroidDebug
+```
 
-Note that for now, we keep control on the French and German translations.
+APKs land in `app/build/outputs/apk/fdroid/debug/` (arm64 + armv7). On low-memory machines limit the heap, e.g. `-Dorg.gradle.jvmargs="-Xmx2500m" --max-workers=2`. Do **not** pass `--no-configuration-cache` (upstream uses Isolated Projects).
 
-Translations can be checked screen per screen using our tool Element X Android Gallery, available at https://element-hq.github.io/element-x-android/. Note that this page is updated every Tuesday.
+> ⚠️ **Signing warning:** debug builds use the upstream public debug key so overwrite upgrades keep working during development. **Before distributing to real users, generate your own signing key** and sign release builds with it. Anyone can sign a same-package APK with the public debug key. Changing keys later forces users to reinstall, so decide before first distribution.
 
-More instructions about translating the application can be found at [CONTRIBUTING.md](CONTRIBUTING.md#strings).
+## Following upstream Element X
 
-## Rust SDK
+```bash
+git remote add upstream https://github.com/element-hq/element-x-android.git
+git fetch upstream --tags
+git checkout -b upgrade/<new-tag>
+git merge <new-tag>
+```
 
-Element X leverages the [Matrix Rust SDK](https://github.com/matrix-org/matrix-rust-sdk) through an FFI layer that the final client can directly import and use.
+Resolve conflicts keeping the Pushbell touchpoints listed in [docs/PUSHBELL.md](docs/PUSHBELL.md), bump `app.versionSuffix`/`app.versionCodeOffset` in `pushbell.properties`, rebuild, and run the acceptance checklist below on a real device before publishing.
 
-We're doing this as a way to share code between platforms and while we've seen promising results it's still in the experimental stage and bound to change.
+## Acceptance checklist (real device)
 
-## Status
+- Overwrite-install the new APK **without opening the app**; send a message from another account — notification must arrive (push service auto-restarts after upgrade).
+- Leave the app untouched for over an hour (access-token expiry), then send a message — it must still notify (token refresh self-heals).
+- Notification must **ring**, not only vibrate.
+- Notification shade must show the concrete message only, no hanging "Unread messages" summary next to it.
+- Kill the push connection (force-stop, or block the ntfy server) and confirm the 30-minute fallback summary appears.
+- Full-charge normal-use day: check battery share is in line with other chat apps.
+- Overnight: check the fallback status page (long-press launcher icon → Fallback status) for repeated 401s.
 
-This project is actively developed and supported. New users are recommended to use Element X instead of the previous-generation app.
+## For AI assistants
 
-## Minimum SDK version
+- **Single parameter source:** `pushbell.properties` (repo root). Keys: `app.name`, `app.applicationId`, `app.versionSuffix`, `app.versionCodeOffset`, `homeserver.domain`, `homeserver.url`, `oauth.clientUri` (host reversed must match the applicationId prefix), `ntfy.httpBase`, `ntfy.wsBase`, `ntfy.username`, `ntfy.password` (low-privilege public account only), `push.builtinDomains` (comma-separated).
+- **How it flows:** `plugins/src/main/kotlin/config/BuildTimeConfig.kt` (`PushbellProperties`) reads the file at build-configuration time; `appconfig/build.gradle.kts` injects values as BuildConfig fields; runtime code reads `io.element.android.appconfig.PushbellConfig`. Do not hardcode domains, accounts or passwords anywhere else.
+- **Build & verify:** `./gradlew :app:assembleFdroidDebug` with `ANDROID_HOME` set; verify APKs with `aapt2 dump badging` (package name, version name). On low-memory hosts add `-Dorg.gradle.jvmargs="-Xmx2500m" --max-workers=2`; never use `--no-configuration-cache`.
+- **Acceptance:** run the real-device checklist above; server-side probes alone are not acceptance. Notification changes must be verified for sound, not just shade contents.
+- **Do not:** put real passwords or private domains in this repo; raise the shared ntfy server keepalive to minutes (the official ntfy app has a 77-second read timeout and would reconnect-storm); re-enable upstream UnifiedPush registration for built-in-push domains (pusher eviction); ship with the public debug signing key; claim a fix works without real-device evidence.
 
-Element X Android requires a minimum SDK version of 24 (Android 7.0, Nougat). We aim to support devices running Android 7.0 and above, which covers a wide range of devices still in use today.
+## License
 
-Element Android Enterprise requires a minimum SDK version of 33 (Android 13, Tiramisu). For Element Enterprise, we support only devices that still receive security updates, which means devices running Android 13 and above. Android does not have a documented support policy, but some information can be found at [https://endoflife.date/android](https://endoflife.date/android).
-
-## Contributing
-
-Want to get actively involved in the project? You're more than welcome! A good way to start is to check the issues that are labelled with the [good first issue](https://github.com/element-hq/element-x-android/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) label. Let us know by commenting the issue that you're starting working on it.
-
-But first make sure to read our [contribution guide](CONTRIBUTING.md) first.
-
-You can also come chat with the community in the Matrix [room](https://matrix.to/#/#element-x-android:matrix.org) dedicated to the project.
-
-## Build instructions
-
-Just clone the project and open it in Android Studio. Make sure to select the
-`app` configuration when building (as we also have sample apps in the project).
-
-To build against a local copy of the Rust SDK, see the [Developer
-onboarding](docs/_developer_onboarding.md#building-the-sdk-locally) instructions.
-
-## Support
-
-When you are experiencing an issue on Element X Android, please first search in [GitHub issues](https://github.com/element-hq/element-x-android/issues)
-and then in [#element-x-android:matrix.org](https://matrix.to/#/#element-x-android:matrix.org).
-If after your research you still have a question, ask at [#element-x-android:matrix.org](https://matrix.to/#/#element-x-android:matrix.org). Otherwise feel free to create a GitHub issue if you encounter a bug or a crash, by explaining clearly in detail what happened. You can also perform bug reporting from the application settings. This is especially recommended when you encounter a crash.
-
-## Copyright and License
-
-Copyright (c) 2025 Element Creations Ltd.
-Copyright (c) 2022 - 2025 New Vector Ltd.
-
-This software is dual licensed by Element Creations Ltd (Element). It can be used either:
-
-(1) for free under the terms of the GNU Affero General Public License (as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version); OR
-
-(2) under the terms of a paid-for Element Commercial License agreement between you and Element (the terms of which may vary depending on what you and Element have agreed to).
-
-Unless required by applicable law or agreed to in writing, software distributed under the Licenses is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the Licenses for the specific language governing permissions and limitations under the Licenses.
+AGPL-3.0-only OR LicenseRef-Element-Commercial, same as upstream. Pushbell is a derivative of Element X Android by Element Creations Ltd and contributors — thank you. The original upstream README is preserved as [README.upstream.md](README.upstream.md). This project is not affiliated with or endorsed by Element.
